@@ -75,6 +75,7 @@ import com.example.domain.model.GeoPointCoord
 import com.example.ui.AutocompleteUiState
 import com.example.ui.DirectoryUiSnapshot
 import com.example.ui.components.BusinessCard
+import com.example.ui.components.CategorySelectorBar
 import com.example.ui.components.PatagoniaHeroBanner
 import com.example.ui.components.PlacesAutocompleteDropdown
 import com.example.ui.components.PlacesAutocompleteField
@@ -115,8 +116,10 @@ fun ExploreScreen(
   onEditBusiness: ((DirectoryBusiness) -> Unit)? = null,
   onSubmitReview: (DirectoryBusiness, Int, String) -> Unit = { _, _, _ -> },
   onSignInRequest: () -> Unit = {},
+  userGpsCoordinate: GeoPointCoord? = null,
+  gpsCenterRequestNonce: Int = 0,
+  onRequestMyLocation: (() -> Unit)? = null,
 ) {
-  val allCategories = listOf(DirectoryCategories.AllCategory) + DirectoryCategories.items
   var showInlineMapCard by rememberSaveable { mutableStateOf(true) }
 
   val nearbyCount =
@@ -174,34 +177,11 @@ fun ExploreScreen(
 
       Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxSize()) {
-          // Horizontal Rubros Strip
-          LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            items(allCategories, key = { it.id }) { category ->
-              val selected = category.id == uiControl.selectedCategory.id
-              FilterChip(
-                selected = selected,
-                onClick = { onSelectCategory(category) },
-                label = { Text(category.shortName) },
-                leadingIcon = {
-                  Icon(
-                    imageVector = category.icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                  )
-                },
-                colors =
-                  FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
-                  ),
-                modifier = Modifier.testTag("category_chip_${category.id}"),
-              )
-            }
-          }
+          // Selector horizontal de categorías (Restaurantes, Talleres, Servicios Industriales, etc.)
+          CategorySelectorBar(
+            selectedCategory = uiControl.selectedCategory,
+            onSelectCategory = onSelectCategory,
+          )
 
           // Operational Filters Row (Abierto ahora, Delivery, WhatsApp, Mis publicados)
           Row(
@@ -304,6 +284,9 @@ fun ExploreScreen(
                     selectedLocality = uiControl.selectedLocality,
                     resultsState = resultsState,
                     focusedBusiness = focusedMapBusiness,
+                    userGpsCoordinate = userGpsCoordinate,
+                    gpsCenterRequestNonce = gpsCenterRequestNonce,
+                    isResolvingLocation = uiControl.isResolvingLocation,
                     favoriteIds = favoriteIds,
                     currentUserId = currentUserId,
                     isSubmittingReview = isSubmittingReview,
@@ -319,6 +302,8 @@ fun ExploreScreen(
                     onFocusedBusinessConsumed = onClearFocusedMapBusiness,
                     onBusinessClick = onBusinessClick,
                     onSearchInArea = onSearchInArea,
+                    onRequestMyLocation = onRequestMyLocation,
+                    onRetry = onRetry,
                   )
                 }
               }
@@ -329,6 +314,9 @@ fun ExploreScreen(
                 selectedLocality = uiControl.selectedLocality,
                 resultsState = resultsState,
                 focusedBusiness = focusedMapBusiness,
+                userGpsCoordinate = userGpsCoordinate,
+                gpsCenterRequestNonce = gpsCenterRequestNonce,
+                isResolvingLocation = uiControl.isResolvingLocation,
                 favoriteIds = favoriteIds,
                 currentUserId = currentUserId,
                 isSubmittingReview = isSubmittingReview,
@@ -344,12 +332,16 @@ fun ExploreScreen(
                 onFocusedBusinessConsumed = onClearFocusedMapBusiness,
                 onBusinessClick = onBusinessClick,
                 onSearchInArea = onSearchInArea,
+                onRequestMyLocation = onRequestMyLocation,
+                onRetry = onRetry,
                 modifier = Modifier.fillMaxSize().padding(top = 4.dp),
               )
             } else {
               // Embedded Live OpenStreetMap Card centered on Neuquén/Alto Valle + Business Directory
               EmbeddedExploreMapCard(
                 localityName = uiControl.selectedLocality.name,
+                selectedCategoryLabel =
+                  uiControl.selectedCategory.takeIf { it.id != DirectoryCategories.AllCategory.id }?.shortName,
                 nearbyCount = nearbyCount,
                 isExpanded = showInlineMapCard,
                 onToggleExpand = { showInlineMapCard = !showInlineMapCard },
@@ -410,12 +402,17 @@ fun ExploreScreen(
 @Composable
 private fun EmbeddedExploreMapCard(
   localityName: String,
+  selectedCategoryLabel: String?,
   nearbyCount: Int,
   isExpanded: Boolean,
   onToggleExpand: () -> Unit,
   onExpandFullMap: () -> Unit,
   mapContent: @Composable () -> Unit,
 ) {
+  val scopeTitle =
+    if (selectedCategoryLabel != null) "$localityName · $selectedCategoryLabel"
+    else localityName
+
   Card(
     shape = RoundedCornerShape(18.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -445,8 +442,8 @@ private fun EmbeddedExploreMapCard(
           )
           Text(
             text =
-              if (nearbyCount > 0) "$localityName • $nearbyCount lugares en mapa"
-              else "${stringResource(R.string.map_section_title)} • $localityName",
+              if (nearbyCount > 0) "$scopeTitle • $nearbyCount en mapa"
+              else "${stringResource(R.string.map_section_title)} • $scopeTitle",
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,

@@ -167,10 +167,10 @@ data class FirestoreBusinessListing(
     val category = DirectoryCategories.findById(categoryId)
     val locality = PatagonianLocalities.findById(localityId)
     val resolvedSource =
-      if (source.equals("openstreetmap", ignoreCase = true)) {
-        BusinessSource.OPENSTREETMAP
-      } else {
-        BusinessSource.USER_PUBLISHED
+      when {
+        source.equals("google_maps", ignoreCase = true) -> BusinessSource.GOOGLE_MAPS
+        source.equals("openstreetmap", ignoreCase = true) -> BusinessSource.OPENSTREETMAP
+        else -> BusinessSource.USER_PUBLISHED
       }
     val resolvedColor =
       if (markerColorArgb != 0L) markerColorArgb.toInt() else category.markerColorArgb
@@ -270,10 +270,10 @@ data class FirestoreBusinessListing(
         isOpenNow = business.isOpenNow,
         hasDelivery = business.hasDelivery,
         source =
-          if (business.source == BusinessSource.OPENSTREETMAP) {
-            "openstreetmap"
-          } else {
-            "user_published"
+          when (business.source) {
+            BusinessSource.GOOGLE_MAPS -> "google_maps"
+            BusinessSource.OPENSTREETMAP -> "openstreetmap"
+            BusinessSource.USER_PUBLISHED -> "user_published"
           },
         markerColorArgb = business.markerColorArgb.toLong() and 0xFFFFFFFFL,
         status = business.status.name,
@@ -401,10 +401,10 @@ data class FirestoreFavorite(
   fun toDirectoryBusiness(): DirectoryBusiness {
     val category = DirectoryCategories.findById(categoryId)
     val resolvedSource =
-      if (source.equals("user_published", ignoreCase = true)) {
-        BusinessSource.USER_PUBLISHED
-      } else {
-        BusinessSource.OPENSTREETMAP
+      when {
+        source.equals("google_maps", ignoreCase = true) -> BusinessSource.GOOGLE_MAPS
+        source.equals("user_published", ignoreCase = true) -> BusinessSource.USER_PUBLISHED
+        else -> BusinessSource.OPENSTREETMAP
       }
     val resolvedColor =
       if (markerColorArgb != 0L) markerColorArgb.toInt() else category.markerColorArgb
@@ -477,7 +477,11 @@ data class FirestoreFavorite(
         description = business.description,
         hasDelivery = business.hasDelivery,
         source =
-          if (business.source == BusinessSource.USER_PUBLISHED) "user_published" else "openstreetmap",
+          when (business.source) {
+            BusinessSource.GOOGLE_MAPS -> "google_maps"
+            BusinessSource.USER_PUBLISHED -> "user_published"
+            BusinessSource.OPENSTREETMAP -> "openstreetmap"
+          },
         markerColorArgb = business.markerColorArgb.toLong() and 0xFFFFFFFFL,
         status = business.status.name,
         ownerUserId = business.ownerUserId,

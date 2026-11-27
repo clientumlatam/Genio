@@ -93,10 +93,12 @@ internal fun MarkerFullInfoCard(
       MarkerDetailInfoLine(
         label = stringResource(R.string.marker_sheet_source_label),
         value =
-          if (hasFirestoreDoc || business.source == BusinessSource.USER_PUBLISHED) {
-            stringResource(R.string.marker_sheet_source_firestore)
-          } else {
-            stringResource(R.string.marker_sheet_source_osm)
+          when {
+            hasFirestoreDoc || business.source == BusinessSource.USER_PUBLISHED ->
+              stringResource(R.string.marker_sheet_source_firestore)
+            business.source == BusinessSource.GOOGLE_MAPS ->
+              stringResource(R.string.marker_sheet_source_google_maps)
+            else -> stringResource(R.string.marker_sheet_source_osm)
           },
       )
       if (formattedCreatedDate != null) {

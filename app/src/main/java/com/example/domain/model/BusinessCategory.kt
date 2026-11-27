@@ -65,9 +65,9 @@ object DirectoryCategories {
       BusinessCategory(
         id = "vaca_muerta_industria",
         name = "Industria y Vaca Muerta",
-        shortName = "Industria",
+        shortName = "Servicios Industriales",
         sector = CategorySector.INDUSTRIA,
-        placesQueryTerm = "servicios petroleros industria metalurgica ingenieria",
+        placesQueryTerm = "servicios petroleros industria metalurgica ingenieria servicios industriales",
         description = "Servicios petroleros, metalúrgica, seguridad industrial y equipamiento",
         icon = Icons.Rounded.OilBarrel,
         accentColor = Color(0xFF1546A6),
@@ -114,9 +114,9 @@ object DirectoryCategories {
       BusinessCategory(
         id = "automotores_talleres",
         name = "Automotores y Talleres",
-        shortName = "Automotores",
+        shortName = "Talleres",
         sector = CategorySector.INDUSTRIA,
-        placesQueryTerm = "taller mecanico repuestos automotor gomeria",
+        placesQueryTerm = "taller mecanico talleres repuestos automotor gomeria",
         description = "Talleres mecánicos, repuestos, lubricentros y gomerías 4x4",
         icon = Icons.Rounded.DirectionsCar,
         accentColor = Color(0xFFEA580C),
@@ -129,9 +129,9 @@ object DirectoryCategories {
       BusinessCategory(
         id = "gastronomia",
         name = "Gastronomía y Delivery",
-        shortName = "Gastronomía",
+        shortName = "Restaurantes",
         sector = CategorySector.GASTRONOMIA,
-        placesQueryTerm = "restaurante rotiseria parrilla pizzeria cafe",
+        placesQueryTerm = "restaurante restaurantes gastronomia rotiseria parrilla pizzeria cafe",
         description = "Restaurantes, parrillas, rotiserías, bares y cafeterías",
         icon = Icons.Rounded.Restaurant,
         accentColor = Color(0xFFF59E0B),
@@ -246,6 +246,22 @@ object DirectoryCategories {
           ),
       ),
     )
+
+  val orderedForFilterStrip: List<BusinessCategory>
+    get() {
+      val priorityIds =
+        listOf(
+          "gastronomia",
+          "automotores_talleres",
+          "vaca_muerta_industria",
+          "salud_farmacias",
+          "ferreterias_construccion",
+          "supermercados_almacenes",
+        )
+      val priorityItems = priorityIds.mapNotNull { id -> items.firstOrNull { it.id == id } }
+      val remainingItems = items.filterNot { it.id in priorityIds }
+      return listOf(AllCategory) + priorityItems + remainingItems
+    }
 
   fun findById(id: String): BusinessCategory =
     items.firstOrNull { it.id == id } ?: AllCategory

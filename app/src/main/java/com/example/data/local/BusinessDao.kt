@@ -52,6 +52,18 @@ interface BusinessDao {
   @Query("DELETE FROM favorite_businesses WHERE businessId = :businessId")
   suspend fun deleteFavorite(businessId: String)
 
+  @Query("SELECT colorId FROM favorite_colors ORDER BY savedAt DESC")
+  fun observeFavoriteColorIds(): Flow<List<String>>
+
+  @Query("SELECT * FROM favorite_colors ORDER BY savedAt DESC")
+  fun observeFavoriteColors(): Flow<List<FavoriteColorEntity>>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertFavoriteColor(favorite: FavoriteColorEntity)
+
+  @Query("DELETE FROM favorite_colors WHERE colorId = :colorId")
+  suspend fun deleteFavoriteColor(colorId: String)
+
   @Query("SELECT * FROM osm_search_cache WHERE cacheKey = :cacheKey LIMIT 1")
   suspend fun getCachedSearch(cacheKey: String): OsmCacheEntity?
 
@@ -63,4 +75,16 @@ interface BusinessDao {
 
   @Query("DELETE FROM osm_search_cache")
   suspend fun clearOsmCache()
+
+  @Query("SELECT * FROM imported_places ORDER BY name ASC")
+  fun observeAllImportedPlaces(): Flow<List<ImportedPlaceEntity>>
+
+  @Query("SELECT COUNT(*) FROM imported_places")
+  fun observeImportedPlacesCount(): Flow<Int>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertImportedPlaces(places: List<ImportedPlaceEntity>)
+
+  @Query("DELETE FROM imported_places WHERE localityId = :localityId AND source = :source")
+  suspend fun deleteImportedPlacesForLocality(localityId: String, source: String)
 }

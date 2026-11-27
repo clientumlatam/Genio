@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.auth.AuthService
 import com.example.data.auth.BusinessOwnerUser
 import com.example.data.local.FavoriteBusinessEntity
+import com.example.data.local.ImportedPlaceEntity
 import com.example.data.local.PublishedBusinessEntity
 import com.example.data.local.PublishedBusinessRepository
 import com.example.data.places.LocationTracker
@@ -208,8 +209,9 @@ class DirectoryViewModel(
         _placesState,
         publishedRepository.publishedBusinesses,
         firestoreBusinesses,
-      ) { control, placesState, publishedEntities, cloudBusinesses ->
-        buildResultsState(control, placesState, publishedEntities, cloudBusinesses)
+        publishedRepository.importedPlaces,
+      ) { control, placesState, publishedEntities, cloudBusinesses, importedEntities ->
+        buildResultsState(control, placesState, publishedEntities, cloudBusinesses, importedEntities)
       }
       .stateIn(
         scope = viewModelScope,
@@ -222,11 +224,19 @@ class DirectoryViewModel(
    * sobre datos de Firestore aprobados (`status == 'APPROVED'`) y del directorio local/OSM.
    */
   val mapFilteredBusinesses: StateFlow<List<DirectoryBusiness>> =
-    combine(resultsState, firestoreBusinesses, _mapSearchQuery) { state, cloudList, mapQuery ->
+    combine(resultsState, firestoreBusinesses, _mapSearchQuery, _uiControl) { state, cloudList, mapQuery, control ->
+      val selectedCategoryId = control.selectedCategory.id
+      val approvedCloud =
+        cloudList
+          .filter { it.status == BusinessStatus.APPROVED }
+          .filter {
+            selectedCategoryId == DirectoryCategories.AllCategory.id ||
+              it.categoryId == selectedCategoryId
+          }
       val currentList =
         when (state) {
           is DirectoryResultsState.Success -> state.businesses
-          else -> emptyList()
+          else -> approvedCloud
         }
       val trimmed = mapQuery.trim()
       if (trimmed.isEmpty()) {
@@ -234,9 +244,7 @@ class DirectoryViewModel(
       } else {
         // Unificar comercios aprobados de Firestore y resultados actuales evitando duplicados para filtrar por nombre o rubro
         val mergedById = LinkedHashMap<String, DirectoryBusiness>()
-        cloudList
-          .filter { it.status == BusinessStatus.APPROVED }
-          .forEach { mergedById[it.id] = it }
+        approvedCloud.forEach { mergedById[it.id] = it }
         currentList.forEach { mergedById.putIfAbsent(it.id, it) }
         filterBusinessesByQuery(mergedById.values.toList(), trimmed)
       }
@@ -510,11 +518,12 @@ class DirectoryViewModel(
       return
     }
 
+    val normalizedTrimmed = FirestoreDirectoryRepository.normalizeSearchText(trimmed)
     val matchingCategories =
       DirectoryCategories.items.filter {
-        it.name.contains(trimmed, ignoreCase = true) ||
-          it.shortName.contains(trimmed, ignoreCase = true) ||
-          it.placesQueryTerm.contains(trimmed, ignoreCase = true)
+        FirestoreDirectoryRepository.normalizeSearchText(it.name).contains(normalizedTrimmed) ||
+          FirestoreDirectoryRepository.normalizeSearchText(it.shortName).contains(normalizedTrimmed) ||
+          FirestoreDirectoryRepository.normalizeSearchText(it.placesQueryTerm).contains(normalizedTrimmed)
       }.take(3)
 
     val approvedMatches =
@@ -616,9 +625,11 @@ class DirectoryViewModel(
     placesState: PlacesFetchState,
     publishedEntities: List<PublishedBusinessEntity>,
     cloudBusinesses: List<DirectoryBusiness>,
+    importedEntities: List<ImportedPlaceEntity>,
   ): DirectoryResultsState {
     val refCenter = customMapCenter ?: control.selectedLocality.latLng
-    val queryLower = control.searchQuery.trim().lowercase()
+    val normalizedQuery = FirestoreDirectoryRepository.normalizeSearchText(control.searchQuery)
+    val queryTokens = normalizedQuery.split(Regex("\\s+")).filter { it.isNotEmpty() }
 
     // Combinar únicamente comercios aprobados (status == APPROVED) evitando duplicados por ID/firestoreDocId
     val mergedUserBusinesses = LinkedHashMap<String, DirectoryBusiness>()
@@ -652,6 +663,27 @@ class DirectoryViewModel(
         }
       }
 
+    fun matchesSearchAndCategory(business: DirectoryBusiness): Boolean {
+      val matchesCategory =
+        control.selectedCategory.id == DirectoryCategories.AllCategory.id ||
+          business.categoryId == control.selectedCategory.id
+      if (!matchesCategory) return false
+      if (queryTokens.isEmpty()) return true
+      val category = DirectoryCategories.findById(business.categoryId)
+      val fields =
+        listOf(
+          FirestoreDirectoryRepository.normalizeSearchText(business.name),
+          FirestoreDirectoryRepository.normalizeSearchText(business.categoryName),
+          FirestoreDirectoryRepository.normalizeSearchText(business.categoryId),
+          FirestoreDirectoryRepository.normalizeSearchText(category.name),
+          FirestoreDirectoryRepository.normalizeSearchText(category.shortName),
+          FirestoreDirectoryRepository.normalizeSearchText(category.placesQueryTerm),
+          FirestoreDirectoryRepository.normalizeSearchText(business.address),
+          FirestoreDirectoryRepository.normalizeSearchText(business.description.orEmpty()),
+        )
+      return queryTokens.all { token -> fields.any { it.contains(token) } }
+    }
+
     val filteredUserPublished =
       mergedUserBusinesses.values.filter { business ->
         val matchesLocality =
@@ -659,23 +691,36 @@ class DirectoryViewModel(
             business.localityName.equals(control.selectedLocality.name, ignoreCase = true) ||
             (business.distanceMeters ?: Float.MAX_VALUE) <=
               control.selectedLocality.radiusMeters.toFloat() * 1.5f
-        val matchesCategory =
-          control.selectedCategory.id == DirectoryCategories.AllCategory.id ||
-            business.categoryId == control.selectedCategory.id
-        val matchesQuery =
-          queryLower.isEmpty() ||
-            business.name.lowercase().contains(queryLower) ||
-            business.categoryName.lowercase().contains(queryLower) ||
-            business.address.lowercase().contains(queryLower) ||
-            (business.description?.lowercase()?.contains(queryLower) == true)
-        matchesLocality && matchesCategory && matchesQuery
+        matchesLocality && matchesSearchAndCategory(business)
       }
+
+    val filteredImported =
+      importedEntities
+        .map { entity -> entity to entity.toDirectoryBusiness(referenceCenter = refCenter) }
+        .filter { (entity, business) ->
+          val matchesLocality =
+            if (control.selectedLocality.isUserLocation) {
+              (business.distanceMeters ?: Float.MAX_VALUE) <=
+                control.selectedLocality.radiusMeters.toFloat() * 1.5f
+            } else {
+              entity.localityId == control.selectedLocality.id ||
+                business.localityName.equals(control.selectedLocality.name, ignoreCase = true) ||
+                (business.distanceMeters ?: Float.MAX_VALUE) <=
+                  control.selectedLocality.radiusMeters.toFloat() * 1.5f
+            }
+          matchesLocality && matchesSearchAndCategory(business)
+        }
+        .map { (_, business) -> business }
 
     val combined =
       if (control.filters.userPublishedOnly) {
         filteredUserPublished
       } else {
-        filteredUserPublished + placesState.places
+        val mergedExternal = LinkedHashMap<String, DirectoryBusiness>()
+        filteredUserPublished.forEach { mergedExternal[it.id] = it }
+        filteredImported.forEach { mergedExternal.putIfAbsent(it.id, it) }
+        placesState.places.forEach { mergedExternal.putIfAbsent(it.id, it) }
+        mergedExternal.values.toList()
       }
 
     val filtered =
@@ -732,12 +777,23 @@ class DirectoryViewModel(
       businesses: List<DirectoryBusiness>,
       query: String,
     ): List<DirectoryBusiness> {
-      val trimmed = query.trim().lowercase()
-      if (trimmed.isEmpty()) return businesses
+      val normalizedQuery = FirestoreDirectoryRepository.normalizeSearchText(query)
+      if (normalizedQuery.isEmpty()) return businesses
+      val tokens = normalizedQuery.split(Regex("\\s+")).filter { it.isNotEmpty() }
       return businesses.filter { item ->
-        item.name.lowercase().contains(trimmed) ||
-          item.categoryName.lowercase().contains(trimmed) ||
-          item.address.lowercase().contains(trimmed)
+        val category = DirectoryCategories.findById(item.categoryId)
+        val searchableFields =
+          listOf(
+            FirestoreDirectoryRepository.normalizeSearchText(item.name),
+            FirestoreDirectoryRepository.normalizeSearchText(item.categoryName),
+            FirestoreDirectoryRepository.normalizeSearchText(item.categoryId),
+            FirestoreDirectoryRepository.normalizeSearchText(category.name),
+            FirestoreDirectoryRepository.normalizeSearchText(category.shortName),
+            FirestoreDirectoryRepository.normalizeSearchText(category.placesQueryTerm),
+            FirestoreDirectoryRepository.normalizeSearchText(item.address),
+            FirestoreDirectoryRepository.normalizeSearchText(item.localityName),
+          )
+        tokens.all { token -> searchableFields.any { field -> field.contains(token) } }
       }
     }
   }

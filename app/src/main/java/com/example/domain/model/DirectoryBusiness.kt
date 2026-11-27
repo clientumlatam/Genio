@@ -2,6 +2,7 @@ package com.example.domain.model
 
 enum class BusinessSource {
   OPENSTREETMAP,
+  GOOGLE_MAPS,
   USER_PUBLISHED,
 }
 

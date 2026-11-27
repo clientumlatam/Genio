@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,6 +43,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -66,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.domain.model.BusinessCategory
 import com.example.domain.model.BusinessSource
 import com.example.domain.model.BusinessStatus
 import com.example.domain.model.DirectoryBusiness
@@ -438,6 +443,12 @@ fun BusinessCard(
                   )
                 }
               }
+            } else if (business.source == BusinessSource.GOOGLE_MAPS) {
+              StatusPill(
+                text = stringResource(R.string.badge_source_google_maps),
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+              )
             }
 
             BusinessIntents.formatDistance(business.distanceMeters)?.let { dist ->
@@ -664,6 +675,57 @@ fun PatagoniaHeroBanner(
           color = Color.White.copy(alpha = 0.88f),
         )
       }
+    }
+  }
+}
+
+@Composable
+fun CategorySelectorBar(
+  selectedCategory: BusinessCategory,
+  onSelectCategory: (BusinessCategory) -> Unit,
+  modifier: Modifier = Modifier,
+  categories: List<BusinessCategory> = DirectoryCategories.orderedForFilterStrip,
+  testTagPrefix: String = "category_chip",
+) {
+  LazyRow(
+    modifier = modifier.fillMaxWidth().testTag("${testTagPrefix}_bar"),
+    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    items(categories, key = { it.id }) { category ->
+      val selected = category.id == selectedCategory.id
+      FilterChip(
+        selected = selected,
+        onClick = { onSelectCategory(category) },
+        label = {
+          Text(
+            text = category.shortName,
+            maxLines = 1,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+          )
+        },
+        leadingIcon = {
+          Icon(
+            imageVector = category.icon,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+          )
+        },
+        colors =
+          FilterChipDefaults.filterChipColors(
+            selectedContainerColor = category.accentColor,
+            selectedLabelColor = Color.White,
+            selectedLeadingIconColor = Color.White,
+          ),
+        border =
+          FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = category.accentColor.copy(alpha = 0.32f),
+            selectedBorderColor = category.accentColor,
+          ),
+        modifier = Modifier.testTag("${testTagPrefix}_${category.id}"),
+      )
     }
   }
 }

@@ -2,7 +2,9 @@ package com.example.data.remote
 
 import android.content.Context
 import android.util.Log
+import com.example.data.local.ImportedPlaceEntity
 import com.example.domain.model.BusinessReview
+import com.example.domain.model.BusinessSource
 import com.example.domain.model.BusinessStatus
 import com.example.domain.model.DirectoryBusiness
 import com.example.domain.model.DirectoryCategories
@@ -248,6 +250,57 @@ class FirestoreDirectoryRepository internal constructor(
         if (existingDocId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE,
         path,
       )
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Sube en lotes seguros a Firestore (`businesses/{docId}`) los comercios importados en Room
+   * bajo la cuenta del usuario autenticado con `status = PENDING` e `isActive = false`,
+   * cumpliendo estrictamente con todas las validaciones de longitud de `firestore.rules`.
+   */
+  suspend fun importPlacesAsPending(places: List<ImportedPlaceEntity>): Result<Int> {
+    val path = FirestoreCollections.BUSINESSES
+    return try {
+      val (db, uid) = requireAuthenticatedFirestore()
+      if (places.isEmpty()) return Result.success(0)
+
+      val existingSnap =
+        db.collection(FirestoreCollections.BUSINESSES)
+          .whereEqualTo("userId", uid)
+          .get()
+          .await()
+      val existingIds = existingSnap.documents.map { it.id }.toSet()
+
+      val candidates =
+        places.mapNotNull { place ->
+          val docId = sanitizeDocId("import_${uid.take(12)}_${place.placeId}")
+          if (docId.isBlank() || docId in existingIds) {
+            null
+          } else {
+            val listing = buildSanitizedPendingImportListing(place, ownerUid = uid, docId = docId)
+            listing?.let { docId to it }
+          }
+        }
+
+      if (candidates.isEmpty()) return Result.success(0)
+
+      var uploadedCount = 0
+      candidates.chunked(350).forEach { chunk ->
+        val batch = db.batch()
+        chunk.forEach { (docId, listing) ->
+          val docRef = db.collection(FirestoreCollections.BUSINESSES).document(docId)
+          batch.set(docRef, listing.toMap(ownerUid = uid, isCreate = true))
+        }
+        batch.commit().await()
+        uploadedCount += chunk.size
+      }
+
+      Result.success(uploadedCount)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      handleFirestoreError(e, OperationType.WRITE, path)
       Result.failure(e)
     }
   }
@@ -525,12 +578,72 @@ class FirestoreDirectoryRepository internal constructor(
       if (
         rawId.isEmpty() ||
           rawId.startsWith("osm_") ||
+          rawId.startsWith("gm_") ||
           rawId.startsWith("local_") ||
           rawId.startsWith("photon_")
       ) {
         return null
       }
       return rawId
+    }
+
+    fun buildSanitizedPendingImportListing(
+      place: ImportedPlaceEntity,
+      ownerUid: String,
+      docId: String = "",
+    ): FirestoreBusinessListing? {
+      val cleanName = place.name.trim().take(120)
+      if (cleanName.length < 2) return null
+      val category = DirectoryCategories.findById(place.categoryId)
+      val locality = PatagonianLocalities.findById(place.localityId)
+      val safeCategoryId =
+        place.categoryId.trim().take(64).let { if (it.length >= 2) it else category.id }
+      val safeCategoryName =
+        place.categoryName.trim().take(80).let { if (it.length >= 2) it else category.name }
+      val safeLocalityId =
+        place.localityId.trim().take(64).let { if (it.length >= 2) it else locality.id }
+      val safeLocalityName =
+        place.localityName.trim().take(80).let { if (it.length >= 2) it else locality.name }
+      val safeAddress =
+        place.address.trim().ifBlank { safeLocalityName }.take(160).let {
+          if (it.length >= 2) it else safeLocalityName
+        }
+      val safeSource =
+        when (runCatching { BusinessSource.valueOf(place.source) }.getOrNull()) {
+          BusinessSource.GOOGLE_MAPS -> "google_maps"
+          BusinessSource.USER_PUBLISHED -> "user_published"
+          else -> "openstreetmap"
+        }
+
+      return FirestoreBusinessListing(
+        id = docId,
+        userId = ownerUid,
+        name = cleanName,
+        categoryId = safeCategoryId,
+        categoryName = safeCategoryName,
+        localityId = safeLocalityId,
+        localityName = safeLocalityName,
+        address = safeAddress,
+        latitude = place.latitude.coerceIn(-90.0, 90.0),
+        longitude = place.longitude.coerceIn(-180.0, 180.0),
+        phoneNumber = place.phoneNumber?.trim()?.take(40)?.takeIf { it.isNotEmpty() },
+        whatsappNumber = place.whatsappNumber?.trim()?.take(40)?.takeIf { it.isNotEmpty() },
+        websiteUri = place.websiteUri?.trim()?.take(200)?.takeIf { it.isNotEmpty() },
+        description = place.description?.trim()?.take(800)?.takeIf { it.isNotEmpty() },
+        openingHoursRaw = place.openingHoursRaw?.trim()?.take(300)?.takeIf { it.isNotEmpty() },
+        openingHoursSummary =
+          when (place.isOpenNow) {
+            true -> listOf("Atendiendo ahora")
+            false -> listOf("Cerrado temporalmente")
+            null -> emptyList()
+          },
+        isOpenNow = place.isOpenNow,
+        hasDelivery = place.hasDelivery,
+        source = safeSource,
+        markerColorArgb = place.markerColorArgb.toLong() and 0xFFFFFFFFL,
+        status = BusinessStatus.PENDING.name,
+        isActive = false,
+      )
     }
 
     fun buildBusinessUpdateMap(listing: FirestoreBusinessListing): Map<String, Any> {

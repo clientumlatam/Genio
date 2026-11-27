@@ -54,6 +54,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -78,9 +79,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import com.example.domain.model.BusinessCategory
 import com.example.domain.model.BusinessReview
 import com.example.domain.model.BusinessSource
 import com.example.domain.model.DirectoryBusiness
+import com.example.domain.model.DirectoryCategories
 import com.example.domain.model.DirectoryResultsState
 import com.example.domain.model.GeoPointCoord
 import com.example.domain.model.LocalityRegion
@@ -88,6 +91,7 @@ import com.example.domain.model.PatagonianLocalities
 import com.example.ui.DirectoryUiSnapshot
 import com.example.ui.components.ApprovedBusinessesSearchBar
 import com.example.ui.components.BusinessIntents
+import com.example.ui.components.CategorySelectorBar
 import com.example.ui.components.MarkerBusinessBottomSheet
 import com.example.ui.components.StatusPill
 import java.io.File
@@ -141,6 +145,7 @@ fun MapScreen(
   onSearchInArea: (GeoPointCoord) -> Unit,
   onRequestMyLocation: () -> Unit,
   modifier: Modifier = Modifier,
+  onSelectCategory: (BusinessCategory) -> Unit = {},
   onRetry: (() -> Unit)? = null,
 ) {
   Box(modifier = modifier.fillMaxSize()) {
@@ -168,6 +173,12 @@ fun MapScreen(
         }
       }
 
+      CategorySelectorBar(
+        selectedCategory = uiControl.selectedCategory,
+        onSelectCategory = onSelectCategory,
+        testTagPrefix = "map_category_chip",
+      )
+
       Row(
         modifier =
           Modifier.fillMaxWidth()
@@ -190,6 +201,26 @@ fun MapScreen(
           onClick = onToggleWhatsApp,
           label = { Text(stringResource(R.string.filter_whatsapp)) },
         )
+      }
+
+      AnimatedVisibility(visible = uiControl.locationMessage != null) {
+        uiControl.locationMessage?.let { msg ->
+          Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            shape = RoundedCornerShape(12.dp),
+            modifier =
+              Modifier.fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .testTag("map_location_message"),
+          ) {
+            Text(
+              text = msg,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSecondaryContainer,
+              modifier = Modifier.padding(10.dp),
+            )
+          }
+        }
       }
 
       DirectoryMapCanvas(
@@ -216,6 +247,8 @@ fun MapScreen(
         onBusinessClick = onBusinessClick,
         onSearchInArea = onSearchInArea,
         onRequestMyLocation = onRequestMyLocation,
+        activeCategoryLabel =
+          uiControl.selectedCategory.takeIf { it.id != DirectoryCategories.AllCategory.id }?.shortName,
         onRetry = onRetry,
         modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp),
       )
@@ -299,6 +332,7 @@ fun DirectoryMapCanvas(
   onSignInRequest: () -> Unit = {},
   onFocusedBusinessConsumed: () -> Unit = {},
   onRequestMyLocation: (() -> Unit)? = null,
+  activeCategoryLabel: String? = null,
   isCompactPreview: Boolean = false,
   onRetry: (() -> Unit)? = null,
 ) {
@@ -351,7 +385,7 @@ fun DirectoryMapCanvas(
       suppressMoveUntilMs = System.currentTimeMillis() + 900L
       val targetZoom =
         when {
-          selectedLocality.isUserLocation -> 15.8
+          selectedLocality.isUserLocation -> 16.5
           selectedLocality.id == "neuquen_capital" -> 13.5
           else -> 13.8
         }
@@ -367,7 +401,7 @@ fun DirectoryMapCanvas(
       hasMovedMap = false
       suppressMoveUntilMs = System.currentTimeMillis() + 900L
       mapViewRef?.controller?.apply {
-        setZoom(15.8)
+        setZoom(16.5)
         animateTo(userGpsCoordinate.toOsmGeoPoint())
       }
     }
@@ -398,7 +432,6 @@ fun DirectoryMapCanvas(
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose {
       lifecycleOwner.lifecycle.removeObserver(observer)
-      view.onDetach()
     }
   }
 
@@ -407,6 +440,8 @@ fun DirectoryMapCanvas(
       modifier = Modifier.fillMaxSize().testTag("osm_map_canvas"),
       factory = { ctx ->
         MapView(ctx).apply {
+          // Evitar destrucción prematura de MapViewRepository ante detach/reattach de Compose; se libera en onRelease
+          setDestroyMode(false)
           // Capa base de mapa OpenStreetMap (MAPNIK) centrada en Neuquén
           setTileSource(TileSourceFactory.MAPNIK)
           setMultiTouchControls(true)
@@ -464,6 +499,13 @@ fun DirectoryMapCanvas(
         }
       },
       update = { mapView ->
+        // Si el permiso de ubicación se otorgó tras crear el MapView, adjuntar la capa GPS en vivo
+        if (hasLocationPermission && mapView.overlays.none { it is MyLocationNewOverlay }) {
+          val locationOverlay = MyLocationNewOverlay(GpsMyLocationProvider(mapView.context), mapView)
+          locationOverlay.enableMyLocation()
+          mapView.overlays.add(locationOverlay)
+        }
+
         // Preservar capas base y actualizar radio, marcador inicial/GPS y comercios filtrados
         mapView.overlays.removeAll { it is Marker || it is Polygon }
 
@@ -502,6 +544,10 @@ fun DirectoryMapCanvas(
         )
         mapView.invalidate()
       },
+      onRelease = { view ->
+        view.setDestroyMode(true)
+        view.onDetach()
+      },
     )
 
     if (!isCompactPreview) {
@@ -536,6 +582,8 @@ fun DirectoryMapCanvas(
               text =
                 if (resultsState is DirectoryResultsState.Loading) {
                   "Buscando comercios en ${selectedLocality.name}…"
+                } else if (activeCategoryLabel != null) {
+                  "${stringResource(R.string.map_base_layer_label)} · $activeCategoryLabel • ${businesses.size} pines"
                 } else {
                   "${stringResource(R.string.map_base_layer_label)} • ${businesses.size} pines"
                 },

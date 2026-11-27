@@ -134,6 +134,7 @@ fun ApprovedBusinessesSearchBar(
         },
         onSearch = {
           focusManager.clearFocus()
+          expanded = false
         },
         expanded = expanded,
         onExpandedChange = { isOpen -> expanded = isOpen },

@@ -5,12 +5,13 @@
     <string name="nav_explore">Explorar</string>
     <string name="nav_map">Mapa</string>
     <string name="nav_categories">Rubros</string>
+    <string name="nav_colors">Colores</string>
     <string name="nav_favorites">Favoritos</string>
     <string name="nav_my_businesses">Comercios</string>
     <string name="nav_ai_assistant">Genio IA</string>
 
     <string name="search_placeholder">Buscar comercio o rubro…</string>
-    <string name="map_search_placeholder">Filtrar comercios aprobados por nombre o rubro…</string>
+    <string name="map_search_placeholder">Buscar en el mapa por nombre o rubro…</string>
     <string name="search_approved_placeholder">Buscar comercios aprobados por nombre o rubro…</string>
     <string name="search_approved_empty_title">Sin comercios aprobados</string>
     <string name="search_approved_empty_query">No encontramos comercios aprobados que coincidan con \"%1$s\".</string>
@@ -103,9 +104,19 @@
     <string name="marker_sheet_coordinates">Coordenadas</string>
     <string name="marker_sheet_source_label">Origen</string>
     <string name="marker_sheet_source_firestore">Firestore · Guía Genio</string>
+    <string name="marker_sheet_source_google_maps">Google Maps · Places API</string>
     <string name="marker_sheet_source_osm">OpenStreetMap</string>
+    <string name="badge_source_google_maps">Google Maps</string>
     <string name="marker_sheet_published_at">Publicado el</string>
     <string name="marker_sheet_close_cd">Cerrar detalle del comercio</string>
+
+    <string name="sync_cities_title">Carga Regional · 14 Ciudades</string>
+    <string name="sync_cities_subtitle">Sincronizá comercios de Neuquén, Alto Valle y Vaca Muerta en la base local mediante la API oficial de Google Places o OpenStreetMap.</string>
+    <string name="sync_cities_google_cta">Cargar Google Places (14 ciudades)</string>
+    <string name="sync_cities_osm_cta">Cargar OpenStreetMap (Gratis)</string>
+    <string name="sync_cities_firestore_cta">Subir %1$d comercios a Firestore</string>
+    <string name="sync_cities_key_missing_hint">Configurá GOOGLE_MAPS_API_KEY en el panel Secrets de AI Studio para usar Google Places API (New), o cargá ahora mismo con OpenStreetMap.</string>
+    <string name="sync_cities_loaded_count">%1$d comercios cargados en la base local</string>
 
     <string name="cd_app_logo">Emblema de Guía Genio</string>
     <string name="cd_hero_banner">Paisaje editorial de Neuquén, Alto Valle y Vaca Muerta</string>
@@ -113,4 +124,17 @@
     <string name="cd_favorite_toggle">Guardar en favoritos</string>
     <string name="cd_clear_search">Limpiar búsqueda</string>
     <string name="cd_owner_avatar">Foto de perfil del dueño</string>
+
+    <string name="colors_title">Códigos y Colores</string>
+    <string name="colors_subtitle">Búsqueda predictiva por nombre, código RAL o HEX</string>
+    <string name="colors_search_placeholder">Buscar color o código (ej. Azul, RAL 5005, #1546A6)…</string>
+    <string name="colors_all_tab">Catálogo (%1$d)</string>
+    <string name="colors_favorites_tab">Favoritos (%1$d)</string>
+    <string name="colors_saved_section_title">Colores y Códigos Guardados</string>
+    <string name="colors_saved_empty_title">Todavía no guardaste colores</string>
+    <string name="colors_saved_empty_body">Tocá el corazón en cualquier color o código del catálogo para guardarlo en tu lista local.</string>
+    <string name="colors_explore_cta">Explorar colores</string>
+    <string name="cd_color_favorite_save">Guardar color en favoritos</string>
+    <string name="cd_color_favorite_remove">Quitar color de favoritos</string>
+    <string name="cd_copy_color_code">Copiar código de color</string>
 </resources>

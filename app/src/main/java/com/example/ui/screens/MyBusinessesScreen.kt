@@ -24,25 +24,30 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeliveryDining
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -73,6 +78,7 @@ import com.example.R
 import com.example.data.auth.AuthUiState
 import com.example.data.auth.BusinessOwnerUser
 import com.example.data.local.PublishedBusinessEntity
+import com.example.data.places.CitySyncProgress
 import com.example.domain.model.DirectoryBusiness
 import com.example.domain.model.DirectoryCategories
 import com.example.domain.model.LocalityRegion
@@ -100,6 +106,13 @@ fun MyBusinessesScreen(
   modifier: Modifier = Modifier,
   isFirestoreConfigured: Boolean = true,
   firestoreDisabledMessage: String? = null,
+  importedPlacesCount: Int = 0,
+  citySyncProgress: CitySyncProgress = CitySyncProgress(),
+  isGoogleMapsKeyConfigured: Boolean = false,
+  isUploadingImportedToFirestore: Boolean = false,
+  onSyncGooglePlaces: () -> Unit = {},
+  onSyncOpenStreetMap: () -> Unit = {},
+  onUploadImportedToFirestore: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val snackbarHostState = remember { SnackbarHostState() }
@@ -166,6 +179,18 @@ fun MyBusinessesScreen(
             onSignInClick = { onGoogleSignIn(context) },
           )
         }
+        item(key = "regional_db_sync_card_guest") {
+          MultiCityDatabaseSyncCard(
+            importedPlacesCount = importedPlacesCount,
+            progress = citySyncProgress,
+            isGoogleMapsKeyConfigured = isGoogleMapsKeyConfigured,
+            canUploadToFirestore = false,
+            isUploadingToFirestore = isUploadingImportedToFirestore,
+            onSyncGooglePlaces = onSyncGooglePlaces,
+            onSyncOpenStreetMap = onSyncOpenStreetMap,
+            onUploadToFirestore = onUploadImportedToFirestore,
+          )
+        }
       } else {
         item(key = "owner_profile_card") {
           OwnerProfileHeaderCard(
@@ -214,6 +239,19 @@ fun MyBusinessesScreen(
               )
             }
           }
+        }
+
+        item(key = "regional_db_sync_card_signed") {
+          MultiCityDatabaseSyncCard(
+            importedPlacesCount = importedPlacesCount,
+            progress = citySyncProgress,
+            isGoogleMapsKeyConfigured = isGoogleMapsKeyConfigured,
+            canUploadToFirestore = isFirestoreConfigured,
+            isUploadingToFirestore = isUploadingImportedToFirestore,
+            onSyncGooglePlaces = onSyncGooglePlaces,
+            onSyncOpenStreetMap = onSyncOpenStreetMap,
+            onUploadToFirestore = onUploadImportedToFirestore,
+          )
         }
 
         if (businesses.isEmpty()) {
@@ -687,6 +725,200 @@ private fun PublishedBusinessManageCard(
             containerColor = MaterialTheme.colorScheme.tertiaryContainer,
             contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
           )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun MultiCityDatabaseSyncCard(
+  importedPlacesCount: Int,
+  progress: CitySyncProgress,
+  isGoogleMapsKeyConfigured: Boolean,
+  canUploadToFirestore: Boolean,
+  isUploadingToFirestore: Boolean,
+  onSyncGooglePlaces: () -> Unit,
+  onSyncOpenStreetMap: () -> Unit,
+  onUploadToFirestore: () -> Unit,
+) {
+  Card(
+    shape = RoundedCornerShape(20.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    modifier = Modifier.fillMaxWidth().testTag("multi_city_sync_card"),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Box(
+          modifier =
+            Modifier.size(44.dp)
+              .clip(RoundedCornerShape(12.dp))
+              .background(MaterialTheme.colorScheme.primaryContainer),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.TravelExplore,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+          )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = stringResource(R.string.sync_cities_title),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Text(
+            text = stringResource(R.string.sync_cities_loaded_count, importedPlacesCount),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.testTag("sync_loaded_count_text"),
+          )
+        }
+      }
+
+      Text(
+        text = stringResource(R.string.sync_cities_subtitle),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+
+      if (!isGoogleMapsKeyConfigured) {
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+          modifier = Modifier.fillMaxWidth().testTag("google_maps_key_missing_banner"),
+        ) {
+          Row(
+            modifier = Modifier.padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Info,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSecondaryContainer,
+              modifier = Modifier.size(18.dp),
+            )
+            Text(
+              text = stringResource(R.string.sync_cities_key_missing_hint),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+          }
+        }
+      }
+
+      if (progress.isRunning) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          LinearProgressIndicator(
+            progress = { progress.fraction },
+            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(4.dp)),
+          )
+          Text(
+            text = progress.statusMessage ?: "${progress.completedCities}/${progress.totalCities}",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+          )
+        }
+      } else if (!progress.errorMessage.isNullOrBlank()) {
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = MaterialTheme.colorScheme.errorContainer,
+        ) {
+          Text(
+            text = progress.errorMessage,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+            modifier = Modifier.fillMaxWidth().padding(10.dp),
+          )
+        }
+      } else if (!progress.statusMessage.isNullOrBlank()) {
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+        ) {
+          Text(
+            text = progress.statusMessage,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onTertiaryContainer,
+            modifier = Modifier.fillMaxWidth().padding(10.dp),
+          )
+        }
+      }
+
+      if (isGoogleMapsKeyConfigured) {
+        Button(
+          onClick = onSyncGooglePlaces,
+          enabled = !progress.isRunning,
+          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sync_google_places_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.TravelExplore,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(stringResource(R.string.sync_cities_google_cta))
+        }
+      } else {
+        OutlinedButton(
+          onClick = onSyncGooglePlaces,
+          enabled = !progress.isRunning,
+          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sync_google_places_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.TravelExplore,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(stringResource(R.string.sync_cities_google_cta))
+        }
+      }
+
+      FilledTonalButton(
+        onClick = onSyncOpenStreetMap,
+        enabled = !progress.isRunning,
+        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sync_osm_cities_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Public,
+          contentDescription = null,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(stringResource(R.string.sync_cities_osm_cta))
+      }
+
+      if (importedPlacesCount > 0 && canUploadToFirestore) {
+        OutlinedButton(
+          onClick = onUploadToFirestore,
+          enabled = !progress.isRunning && !isUploadingToFirestore,
+          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("upload_imported_firestore_button"),
+        ) {
+          if (isUploadingToFirestore) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(18.dp),
+              strokeWidth = 2.dp,
+            )
+          } else {
+            Icon(
+              imageVector = Icons.Rounded.CloudUpload,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+          }
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(stringResource(R.string.sync_cities_firestore_cta, importedPlacesCount))
         }
       }
     }

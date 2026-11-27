@@ -11,9 +11,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
   entities = [
     PublishedBusinessEntity::class,
     FavoriteBusinessEntity::class,
+    FavoriteColorEntity::class,
+    ImportedPlaceEntity::class,
     OsmCacheEntity::class,
   ],
-  version = 4,
+  version = 6,
   exportSchema = false,
 )
 abstract class GuiaGenioDatabase : RoomDatabase() {
@@ -65,6 +67,58 @@ abstract class GuiaGenioDatabase : RoomDatabase() {
         }
       }
 
+    internal val MIGRATION_4_5 =
+      object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `favorite_colors` (
+              `colorId` TEXT NOT NULL,
+              `code` TEXT NOT NULL,
+              `name` TEXT NOT NULL,
+              `hex` TEXT NOT NULL,
+              `colorArgb` INTEGER NOT NULL,
+              `category` TEXT NOT NULL,
+              `savedAt` INTEGER NOT NULL,
+              PRIMARY KEY(`colorId`)
+            )
+            """.trimIndent()
+          )
+        }
+      }
+
+    internal val MIGRATION_5_6 =
+      object : Migration(5, 6) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `imported_places` (
+              `placeId` TEXT NOT NULL,
+              `name` TEXT NOT NULL,
+              `categoryId` TEXT NOT NULL,
+              `categoryName` TEXT NOT NULL,
+              `localityId` TEXT NOT NULL,
+              `localityName` TEXT NOT NULL,
+              `address` TEXT NOT NULL,
+              `latitude` REAL NOT NULL,
+              `longitude` REAL NOT NULL,
+              `phoneNumber` TEXT,
+              `whatsappNumber` TEXT,
+              `websiteUri` TEXT,
+              `description` TEXT,
+              `isOpenNow` INTEGER,
+              `openingHoursRaw` TEXT,
+              `hasDelivery` INTEGER NOT NULL,
+              `source` TEXT NOT NULL,
+              `markerColorArgb` INTEGER NOT NULL,
+              `syncedAtMillis` INTEGER NOT NULL,
+              PRIMARY KEY(`placeId`)
+            )
+            """.trimIndent()
+          )
+        }
+      }
+
     fun getInstance(context: Context): GuiaGenioDatabase {
       return INSTANCE
         ?: synchronized(this) {
@@ -74,7 +128,13 @@ abstract class GuiaGenioDatabase : RoomDatabase() {
                 GuiaGenioDatabase::class.java,
                 "guia_genio.db",
               )
-              .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+              .addMigrations(
+                MIGRATION_1_2,
+                MIGRATION_2_3,
+                MIGRATION_3_4,
+                MIGRATION_4_5,
+                MIGRATION_5_6,
+              )
               .fallbackToDestructiveMigration(dropAllTables = true)
               .build()
               .also { INSTANCE = it }

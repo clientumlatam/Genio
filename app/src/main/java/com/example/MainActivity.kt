@@ -26,12 +26,14 @@ import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.rounded.Assistant
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -66,6 +68,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.auth.AuthService
 import com.example.data.local.GuiaGenioDatabase
 import com.example.data.local.PublishedBusinessRepository
+import com.example.data.places.GooglePlacesSyncService
 import com.example.data.places.LocationTracker
 import com.example.data.places.PlacesRepository
 import com.example.data.remote.FirebaseConfigurationService
@@ -73,6 +76,7 @@ import com.example.data.remote.FirestoreConfigStatus
 import com.example.data.remote.FirestoreDirectoryRepository
 import com.example.domain.model.DirectoryViewMode
 import com.example.ui.AiAssistantViewModel
+import com.example.ui.ColorGuideViewModel
 import com.example.ui.DirectoryViewModel
 import com.example.ui.MyBusinessesViewModel
 import com.example.ui.components.BusinessDetailSheet
@@ -82,6 +86,7 @@ import com.example.ui.components.GuiaGenioSplashOverlay
 import com.example.ui.components.LocalityPickerSheet
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.CategoriesScreen
+import com.example.ui.screens.ColorGuideScreen
 import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.FavoritesScreen
 import com.example.ui.screens.MapScreen
@@ -99,6 +104,7 @@ enum class GuiaGenioTab(
   EXPLORE("explore", R.string.nav_explore, Icons.Rounded.Explore, Icons.Outlined.Explore),
   MAP("map", R.string.nav_map, Icons.Rounded.Map, Icons.Outlined.Map),
   CATEGORIES("categories", R.string.nav_categories, Icons.Rounded.Category, Icons.Outlined.Category),
+  COLORS("colors", R.string.nav_colors, Icons.Rounded.Palette, Icons.Outlined.Palette),
   FAVORITES("favorites", R.string.nav_favorites, Icons.Rounded.Bookmark, Icons.Outlined.BookmarkBorder),
   MY_BUSINESSES(
     "my_businesses",
@@ -125,7 +131,12 @@ class MainActivity : ComponentActivity() {
     val appContext = applicationContext
     val database = GuiaGenioDatabase.getInstance(appContext)
     val publishedRepository = PublishedBusinessRepository(database.businessDao())
-    val placesRepository = PlacesRepository(appContext)
+    val placesRepository = PlacesRepository(appContext, businessDao = database.businessDao())
+    val googlePlacesSyncService =
+      GooglePlacesSyncService(
+        publishedRepository = publishedRepository,
+        placesRepository = placesRepository,
+      )
     val locationTracker = LocationTracker(appContext)
     firebaseConfigService = FirebaseConfigurationService(appContext)
     val firestoreRepository = FirestoreDirectoryRepository(firebaseConfigService)
@@ -159,6 +170,7 @@ class MainActivity : ComponentActivity() {
                 placesRepository = placesRepository,
                 authService = authService,
                 firestoreRepository = firestoreRepository,
+                syncService = googlePlacesSyncService,
               )
           )
         val aiAssistantViewModel: AiAssistantViewModel =
@@ -171,11 +183,16 @@ class MainActivity : ComponentActivity() {
                 firestoreRepository = firestoreRepository,
               )
           )
+        val colorGuideViewModel: ColorGuideViewModel =
+          viewModel(
+            factory = ColorGuideViewModel.Factory(repository = publishedRepository)
+          )
 
         GuiaGenioApp(
           directoryViewModel = directoryViewModel,
           myBusinessesViewModel = myBusinessesViewModel,
           aiAssistantViewModel = aiAssistantViewModel,
+          colorGuideViewModel = colorGuideViewModel,
         )
       }
     }
@@ -197,6 +214,7 @@ fun GuiaGenioApp(
   directoryViewModel: DirectoryViewModel,
   myBusinessesViewModel: MyBusinessesViewModel,
   aiAssistantViewModel: AiAssistantViewModel,
+  colorGuideViewModel: ColorGuideViewModel,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -230,14 +248,33 @@ fun GuiaGenioApp(
   val myBusinesses by myBusinessesViewModel.publishedBusinesses.collectAsStateWithLifecycle()
   val formState by myBusinessesViewModel.formState.collectAsStateWithLifecycle()
   val myBusinessFeedback by myBusinessesViewModel.feedbackMessage.collectAsStateWithLifecycle()
+  val importedPlacesCount by myBusinessesViewModel.importedPlacesCount.collectAsStateWithLifecycle()
+  val citySyncProgress by myBusinessesViewModel.citySyncProgress.collectAsStateWithLifecycle()
+  val isUploadingImportedToFirestore by
+    myBusinessesViewModel.isUploadingImportedToFirestore.collectAsStateWithLifecycle()
   val isFirestoreConfigured = firebaseConfigState.isFirestoreInitialized && firebaseConfigState.configStatus.isConfigured
   val firestoreDisabledMessage =
     (firebaseConfigState.configStatus as? FirestoreConfigStatus.Disabled)?.userMessage
+
+  val colorSearchQuery by colorGuideViewModel.searchQuery.collectAsStateWithLifecycle()
+  val colorSelectedCategory by colorGuideViewModel.selectedCategory.collectAsStateWithLifecycle()
+  val showFavoriteColorsOnly by colorGuideViewModel.showFavoritesOnly.collectAsStateWithLifecycle()
+  val filteredColors by colorGuideViewModel.filteredColors.collectAsStateWithLifecycle()
+  val predictiveColorSuggestions by colorGuideViewModel.predictiveSuggestions.collectAsStateWithLifecycle()
+  val favoriteColorIds by colorGuideViewModel.favoriteColorIds.collectAsStateWithLifecycle()
+  val favoriteColors by colorGuideViewModel.favoriteColors.collectAsStateWithLifecycle()
+  val colorFeedbackMessage by colorGuideViewModel.feedbackMessage.collectAsStateWithLifecycle()
 
   LaunchedEffect(uiFeedbackMessage) {
     val msg = uiFeedbackMessage ?: return@LaunchedEffect
     snackbarHostState.showSnackbar(msg)
     directoryViewModel.clearUiFeedbackMessage()
+  }
+
+  LaunchedEffect(colorFeedbackMessage) {
+    val msg = colorFeedbackMessage ?: return@LaunchedEffect
+    snackbarHostState.showSnackbar(msg)
+    colorGuideViewModel.clearFeedbackMessage()
   }
 
   val locationPermissionLauncher =
@@ -412,6 +449,9 @@ fun GuiaGenioApp(
                     },
                     onSubmitReview = directoryViewModel::submitReview,
                     onSignInRequest = { myBusinessesViewModel.signInWithGoogle(context) },
+                    userGpsCoordinate = userGpsCoordinate,
+                    gpsCenterRequestNonce = gpsCenterRequestNonce,
+                    onRequestMyLocation = onRequestMyLocation,
                   )
 
                 GuiaGenioTab.MAP ->
@@ -448,6 +488,7 @@ fun GuiaGenioApp(
                     onBusinessClick = directoryViewModel::openBusinessDetail,
                     onSearchInArea = directoryViewModel::searchInMapArea,
                     onRequestMyLocation = onRequestMyLocation,
+                    onSelectCategory = directoryViewModel::selectCategory,
                     onRetry = directoryViewModel::refreshSearch,
                   )
 
@@ -461,6 +502,23 @@ fun GuiaGenioApp(
                     },
                   )
 
+                GuiaGenioTab.COLORS ->
+                  ColorGuideScreen(
+                    searchQuery = colorSearchQuery,
+                    selectedCategory = colorSelectedCategory,
+                    showFavoritesOnly = showFavoriteColorsOnly,
+                    filteredColors = filteredColors,
+                    predictiveSuggestions = predictiveColorSuggestions,
+                    favoriteColorIds = favoriteColorIds,
+                    favoriteCount = favoriteColors.size,
+                    onSearchQueryChange = colorGuideViewModel::onSearchQueryChange,
+                    onClearSearch = colorGuideViewModel::clearSearch,
+                    onSelectCategory = colorGuideViewModel::selectCategory,
+                    onShowFavoritesOnlyChange = colorGuideViewModel::setShowFavoritesOnly,
+                    onToggleFavorite = colorGuideViewModel::toggleFavorite,
+                    onCopyCode = colorGuideViewModel::notifyCodeCopied,
+                  )
+
                 GuiaGenioTab.FAVORITES ->
                   FavoritesScreen(
                     authState = authState,
@@ -471,6 +529,13 @@ fun GuiaGenioApp(
                     onExploreClick = { currentTab = GuiaGenioTab.EXPLORE },
                     isFirestoreConfigured = isFirestoreConfigured,
                     firestoreDisabledMessage = firestoreDisabledMessage,
+                    favoriteColors = favoriteColors,
+                    onToggleFavoriteColor = colorGuideViewModel::toggleFavorite,
+                    onCopyColorCode = colorGuideViewModel::notifyCodeCopied,
+                    onExploreColorsClick = {
+                      colorGuideViewModel.setShowFavoritesOnly(false)
+                      currentTab = GuiaGenioTab.COLORS
+                    },
                   )
 
                 GuiaGenioTab.MY_BUSINESSES ->
@@ -492,6 +557,13 @@ fun GuiaGenioApp(
                     onInspectBusiness = directoryViewModel::openBusinessDetail,
                     isFirestoreConfigured = isFirestoreConfigured,
                     firestoreDisabledMessage = firestoreDisabledMessage,
+                    importedPlacesCount = importedPlacesCount,
+                    citySyncProgress = citySyncProgress,
+                    isGoogleMapsKeyConfigured = myBusinessesViewModel.isGoogleMapsKeyConfigured,
+                    isUploadingImportedToFirestore = isUploadingImportedToFirestore,
+                    onSyncGooglePlaces = myBusinessesViewModel::syncAllCitiesGooglePlaces,
+                    onSyncOpenStreetMap = myBusinessesViewModel::syncAllCitiesOpenStreetMap,
+                    onUploadImportedToFirestore = myBusinessesViewModel::uploadImportedPlacesToFirestore,
                   )
 
                 GuiaGenioTab.AI_ASSISTANT ->

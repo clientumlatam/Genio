@@ -8,6 +8,8 @@ import com.example.data.auth.AuthService
 import com.example.data.auth.AuthUiState
 import com.example.data.local.PublishedBusinessEntity
 import com.example.data.local.PublishedBusinessRepository
+import com.example.data.places.CitySyncProgress
+import com.example.data.places.GooglePlacesSyncService
 import com.example.data.places.PlacesRepository
 import com.example.data.remote.FirebaseConfigurationSnapshot
 import com.example.data.remote.FirestoreBusinessListing
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -54,6 +57,7 @@ class MyBusinessesViewModel(
   private val placesRepository: PlacesRepository? = null,
   private val authService: AuthService? = null,
   private val firestoreRepository: FirestoreDirectoryRepository? = null,
+  private val syncService: GooglePlacesSyncService? = null,
 ) : ViewModel() {
 
   val authState: StateFlow<AuthUiState> =
@@ -88,6 +92,23 @@ class MyBusinessesViewModel(
       started = SharingStarted.WhileSubscribed(5000L),
       initialValue = emptyList(),
     )
+
+  val importedPlacesCount: StateFlow<Int> =
+    repository.importedPlacesCount.stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.WhileSubscribed(5000L),
+      initialValue = 0,
+    )
+
+  val citySyncProgress: StateFlow<CitySyncProgress> =
+    syncService?.progress ?: MutableStateFlow(CitySyncProgress()).asStateFlow()
+
+  val isGoogleMapsKeyConfigured: Boolean
+    get() = syncService?.isGoogleMapsApiKeyReady() == true
+
+  private val _isUploadingImportedToFirestore = MutableStateFlow(false)
+  val isUploadingImportedToFirestore: StateFlow<Boolean> =
+    _isUploadingImportedToFirestore.asStateFlow()
 
   private val _formState = MutableStateFlow(BusinessFormState())
   val formState: StateFlow<BusinessFormState> = _formState.asStateFlow()
@@ -528,6 +549,82 @@ class MyBusinessesViewModel(
     }
   }
 
+  fun syncAllCitiesGooglePlaces() {
+    val service = syncService ?: return
+    if (service.progress.value.isRunning) return
+    viewModelScope.launch {
+      val result = service.syncAllCitiesGooglePlaces()
+      result.fold(
+        onSuccess = { count ->
+          _feedbackMessage.value =
+            "Se guardaron $count comercios de Google Places en la base local."
+        },
+        onFailure = { error ->
+          _feedbackMessage.value =
+            error.localizedMessage ?: "No se pudo completar la carga desde Google Places."
+        },
+      )
+    }
+  }
+
+  fun syncAllCitiesOpenStreetMap() {
+    val service = syncService ?: return
+    if (service.progress.value.isRunning) return
+    viewModelScope.launch {
+      val result = service.syncAllCitiesOpenStreetMap()
+      result.fold(
+        onSuccess = { count ->
+          _feedbackMessage.value =
+            "Se cargaron $count comercios de las 14 ciudades desde OpenStreetMap."
+        },
+        onFailure = { error ->
+          _feedbackMessage.value =
+            error.localizedMessage ?: "No se pudo completar la carga desde OpenStreetMap."
+        },
+      )
+    }
+  }
+
+  fun uploadImportedPlacesToFirestore() {
+    val remoteRepo = firestoreRepository
+    if (remoteRepo == null || !remoteRepo.isConfigured) {
+      _feedbackMessage.value =
+        remoteRepo?.disabledReasonMessage()
+          ?: "Firestore no está configurado para subir los comercios."
+      return
+    }
+    if (authState.value.currentUser == null) {
+      _feedbackMessage.value = "Iniciá sesión con Google para subir comercios a Firestore."
+      return
+    }
+    if (_isUploadingImportedToFirestore.value) return
+    viewModelScope.launch {
+      _isUploadingImportedToFirestore.value = true
+      val imported = repository.importedPlaces.first()
+      if (imported.isEmpty()) {
+        _isUploadingImportedToFirestore.value = false
+        _feedbackMessage.value = "Primero descargá comercios de las ciudades en la base local."
+        return@launch
+      }
+      val result = remoteRepo.importPlacesAsPending(imported)
+      _isUploadingImportedToFirestore.value = false
+      result.fold(
+        onSuccess = { uploaded ->
+          _feedbackMessage.value =
+            if (uploaded > 0) {
+              "Se subieron $uploaded comercios a Firestore (estado pendiente de moderación)."
+            } else {
+              "Todos los comercios cargados ya estaban sincronizados en Firestore."
+            }
+        },
+        onFailure = { err ->
+          _feedbackMessage.value =
+            err.localizedMessage ?: "Error al subir los comercios a Firestore."
+        },
+      )
+    }
+  }
+
   fun clearFeedback() {
     _feedbackMessage.value = null
   }
@@ -537,6 +634,7 @@ class MyBusinessesViewModel(
     private val placesRepository: PlacesRepository? = null,
     private val authService: AuthService? = null,
     private val firestoreRepository: FirestoreDirectoryRepository? = null,
+    private val syncService: GooglePlacesSyncService? = null,
   ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -545,6 +643,7 @@ class MyBusinessesViewModel(
         placesRepository = placesRepository,
         authService = authService,
         firestoreRepository = firestoreRepository,
+        syncService = syncService,
       ) as T
     }
   }

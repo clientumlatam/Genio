@@ -314,6 +314,12 @@ fun BusinessDetailSheet(
               )
             }
           }
+        } else if (business.source == BusinessSource.GOOGLE_MAPS) {
+          StatusPill(
+            text = stringResource(R.string.badge_source_google_maps),
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+          )
         }
       }
 

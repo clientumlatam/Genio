@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import com.example.domain.model.BusinessStatus
+import com.example.domain.model.ColorCodeItem
 import com.example.domain.model.DirectoryBusiness
 import kotlinx.coroutines.flow.Flow
 
@@ -10,6 +11,10 @@ class PublishedBusinessRepository(private val dao: BusinessDao) {
     dao.observePublishedBusinessesByStatus(BusinessStatus.APPROVED.name)
   val favoriteIds: Flow<List<String>> = dao.observeFavoriteIds()
   val favorites: Flow<List<FavoriteBusinessEntity>> = dao.observeFavorites()
+  val favoriteColorIds: Flow<List<String>> = dao.observeFavoriteColorIds()
+  val favoriteColors: Flow<List<FavoriteColorEntity>> = dao.observeFavoriteColors()
+  val importedPlaces: Flow<List<ImportedPlaceEntity>> = dao.observeAllImportedPlaces()
+  val importedPlacesCount: Flow<Int> = dao.observeImportedPlacesCount()
 
   suspend fun findByFirestoreDocId(docId: String): PublishedBusinessEntity? =
     dao.findByFirestoreDocId(docId)
@@ -45,6 +50,29 @@ class PublishedBusinessRepository(private val dao: BusinessDao) {
           status = business.status.name,
         )
       )
+    }
+  }
+
+  suspend fun toggleFavoriteColor(item: ColorCodeItem, currentlyFavorite: Boolean) {
+    if (currentlyFavorite) {
+      dao.deleteFavoriteColor(item.id)
+    } else {
+      dao.upsertFavoriteColor(
+        FavoriteColorEntity(
+          colorId = item.id,
+          code = item.code,
+          name = item.name,
+          hex = item.hex,
+          colorArgb = item.colorArgb,
+          category = item.category,
+        )
+      )
+    }
+  }
+
+  suspend fun saveImportedPlaces(places: List<ImportedPlaceEntity>) {
+    if (places.isNotEmpty()) {
+      dao.upsertImportedPlaces(places)
     }
   }
 }
