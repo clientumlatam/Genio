@@ -173,6 +173,39 @@ class FirestoreDirectoryRepository internal constructor(
   fun observeActiveBusinesses(): Flow<List<DirectoryBusiness>> = observeApprovedBusinesses()
 
   /**
+   * Observa en tiempo real el documento completo de un comercio específico en Firestore
+   * (`businesses/{businessId}`) para desplegar su ficha actualizada al tocar su marcador.
+   */
+  fun observeBusinessById(businessId: String): Flow<Result<DirectoryBusiness?>> {
+    val db = activePublicFirestore() ?: return flowOf(Result.success(null))
+    val safeBizId = sanitizeDocId(businessId)
+    if (safeBizId.isBlank()) return flowOf(Result.success(null))
+    val path = "${FirestoreCollections.BUSINESSES}/$safeBizId"
+
+    return callbackFlow {
+      val registration =
+        db.document(path)
+          .addSnapshotListener { snapshot, error ->
+            if (error != null) {
+              handleFirestoreError(error, OperationType.GET, path)
+              trySend(Result.failure(error))
+              return@addSnapshotListener
+            }
+            val business =
+              snapshot
+                ?.takeIf { it.exists() }
+                ?.let { FirestoreBusinessListing.fromSnapshot(it)?.toDirectoryBusiness() }
+            trySend(Result.success(business))
+          }
+      awaitClose { registration.remove() }
+    }.catch { error ->
+      if (error is CancellationException) throw error
+      handleFirestoreError(error, OperationType.GET, path)
+      emit(Result.failure(error))
+    }
+  }
+
+  /**
    * Crea o actualiza un comercio en Firestore vinculado al UID del dueño autenticado.
    * Las altas nuevas siempre inician con `status = PENDING` y el cliente no puede modificar `status`.
    */
@@ -484,6 +517,21 @@ class FirestoreDirectoryRepository internal constructor(
 
     fun sanitizeDocId(rawId: String): String =
       rawId.trim().replace("/", "_").replace(" ", "_").take(150)
+
+    fun resolveFirestoreDocId(business: DirectoryBusiness): String? {
+      val explicit = business.firestoreDocId?.trim()?.takeIf { it.isNotEmpty() }
+      if (explicit != null) return explicit
+      val rawId = business.id.trim()
+      if (
+        rawId.isEmpty() ||
+          rawId.startsWith("osm_") ||
+          rawId.startsWith("local_") ||
+          rawId.startsWith("photon_")
+      ) {
+        return null
+      }
+      return rawId
+    }
 
     fun buildBusinessUpdateMap(listing: FirestoreBusinessListing): Map<String, Any> {
       val map =

@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -88,7 +89,25 @@ class DirectoryViewModel(
   private val _placesState = MutableStateFlow(PlacesFetchState())
 
   private val _selectedBusiness = MutableStateFlow<DirectoryBusiness?>(null)
-  val selectedBusiness: StateFlow<DirectoryBusiness?> = _selectedBusiness.asStateFlow()
+  val selectedBusiness: StateFlow<DirectoryBusiness?> =
+    _selectedBusiness
+      .flatMapLatest { business ->
+        if (business == null) {
+          flowOf(null)
+        } else {
+          observeFirestoreBusiness(business)
+            .map { result ->
+              val remote = result.getOrNull()
+              if (remote != null) {
+                remote.copy(distanceMeters = remote.distanceMeters ?: business.distanceMeters)
+              } else {
+                business
+              }
+            }
+            .onStart { emit(business) }
+        }
+      }
+      .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
   private val _focusedMapBusiness = MutableStateFlow<DirectoryBusiness?>(null)
   val focusedMapBusiness: StateFlow<DirectoryBusiness?> = _focusedMapBusiness.asStateFlow()
@@ -388,6 +407,20 @@ class DirectoryViewModel(
   fun closeBusinessDetail() {
     _selectedBusiness.value = null
     _reviewFeedback.value = null
+  }
+
+  fun observeFirestoreBusiness(business: DirectoryBusiness): Flow<Result<DirectoryBusiness?>> {
+    val repo = firestoreRepository ?: return flowOf(Result.success(null))
+    if (!repo.isConfigured) return flowOf(Result.success(null))
+    val docId = FirestoreDirectoryRepository.resolveFirestoreDocId(business)
+      ?: return flowOf(Result.success(null))
+    return repo.observeBusinessById(docId)
+  }
+
+  fun observeFirestoreReviews(business: DirectoryBusiness): Flow<List<BusinessReview>> {
+    val repo = firestoreRepository ?: return flowOf(emptyList())
+    val targetId = business.firestoreDocId ?: business.id
+    return repo.observeReviews(targetId)
   }
 
   fun toggleFavorite(business: DirectoryBusiness) {

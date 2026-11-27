@@ -98,6 +98,15 @@
     <string name="map_initial_marker_title">Neuquén Capital</string>
     <string name="map_initial_marker_snippet">Centro de referencia para comercios cercanos</string>
 
+    <string name="marker_sheet_syncing">Sincronizando ficha completa desde Firestore…</string>
+    <string name="marker_sheet_sync_live">Ficha sincronizada en vivo con Firestore</string>
+    <string name="marker_sheet_coordinates">Coordenadas</string>
+    <string name="marker_sheet_source_label">Origen</string>
+    <string name="marker_sheet_source_firestore">Firestore · Guía Genio</string>
+    <string name="marker_sheet_source_osm">OpenStreetMap</string>
+    <string name="marker_sheet_published_at">Publicado el</string>
+    <string name="marker_sheet_close_cd">Cerrar detalle del comercio</string>
+
     <string name="cd_app_logo">Emblema de Guía Genio</string>
     <string name="cd_hero_banner">Paisaje editorial de Neuquén, Alto Valle y Vaca Muerta</string>
     <string name="cd_business_photo">Foto del comercio</string>

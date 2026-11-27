@@ -78,6 +78,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import com.example.domain.model.BusinessReview
+import com.example.domain.model.BusinessSource
 import com.example.domain.model.DirectoryBusiness
 import com.example.domain.model.DirectoryResultsState
 import com.example.domain.model.GeoPointCoord
@@ -86,8 +88,10 @@ import com.example.domain.model.PatagonianLocalities
 import com.example.ui.DirectoryUiSnapshot
 import com.example.ui.components.ApprovedBusinessesSearchBar
 import com.example.ui.components.BusinessIntents
+import com.example.ui.components.MarkerBusinessBottomSheet
 import com.example.ui.components.StatusPill
 import java.io.File
+import kotlinx.coroutines.flow.Flow
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.events.MapListener
@@ -117,6 +121,16 @@ fun MapScreen(
   focusedBusiness: DirectoryBusiness? = null,
   userGpsCoordinate: GeoPointCoord? = null,
   gpsCenterRequestNonce: Int = 0,
+  favoriteIds: Set<String> = emptySet(),
+  currentUserId: String? = null,
+  isSubmittingReview: Boolean = false,
+  reviewFeedback: String? = null,
+  observeBusinessFromFirestore: ((DirectoryBusiness) -> Flow<Result<DirectoryBusiness?>>)? = null,
+  observeReviewsFromFirestore: ((DirectoryBusiness) -> Flow<List<BusinessReview>>)? = null,
+  onToggleFavorite: (DirectoryBusiness) -> Unit = {},
+  onEditBusiness: ((DirectoryBusiness) -> Unit)? = null,
+  onSubmitReview: (DirectoryBusiness, Int, String) -> Unit = { _, _, _ -> },
+  onSignInRequest: () -> Unit = {},
   onMapSearchQueryChange: (String) -> Unit,
   onFocusedBusinessConsumed: () -> Unit = {},
   onSelectLocality: (LocalityRegion) -> Unit,
@@ -186,6 +200,18 @@ fun MapScreen(
         userGpsCoordinate = userGpsCoordinate,
         gpsCenterRequestNonce = gpsCenterRequestNonce,
         isResolvingLocation = uiControl.isResolvingLocation,
+        favoriteIds = favoriteIds,
+        currentUserId = currentUserId,
+        isSubmittingReview = isSubmittingReview,
+        reviewFeedback = reviewFeedback,
+        isFirestoreConfigured = isFirestoreConfigured,
+        firestoreDisabledMessage = firestoreDisabledMessage,
+        observeBusinessFromFirestore = observeBusinessFromFirestore,
+        observeReviewsFromFirestore = observeReviewsFromFirestore,
+        onToggleFavorite = onToggleFavorite,
+        onEditBusiness = onEditBusiness,
+        onSubmitReview = onSubmitReview,
+        onSignInRequest = onSignInRequest,
         onFocusedBusinessConsumed = onFocusedBusinessConsumed,
         onBusinessClick = onBusinessClick,
         onSearchInArea = onSearchInArea,
@@ -212,6 +238,41 @@ fun MapScreen(
   }
 }
 
+/**
+ * Agrega marcadores en el mapa de osmdroid ([MapView]) para cada comercio de Firestore (y del directorio),
+ * configurando el título con el nombre del comercio y el snippet con su categoría y dirección.
+ */
+fun addFirestoreBusinessMarkers(
+  mapView: MapView,
+  businesses: List<DirectoryBusiness>,
+  iconCache: MutableMap<Int, Drawable>,
+  isCompactPreview: Boolean,
+  onBusinessClick: (DirectoryBusiness) -> Unit,
+  onPinBusiness: (DirectoryBusiness) -> Unit,
+) {
+  businesses.forEach { business ->
+    val marker =
+      Marker(mapView).apply {
+        position = business.latLng.toOsmGeoPoint()
+        title = business.name
+        snippet = "${business.categoryName} • ${business.address}"
+        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+        icon =
+          iconCache.getOrPut(business.markerColorArgb) {
+            createCategoryPinDrawable(mapView.context, business.markerColorArgb)
+          }
+        setOnMarkerClickListener { _, _ ->
+          if (!isCompactPreview) {
+            mapView.controller.animateTo(position)
+          }
+          onPinBusiness(business)
+          true
+        }
+      }
+    mapView.overlays.add(marker)
+  }
+}
+
 @Composable
 fun DirectoryMapCanvas(
   selectedLocality: LocalityRegion,
@@ -224,6 +285,18 @@ fun DirectoryMapCanvas(
   userGpsCoordinate: GeoPointCoord? = null,
   gpsCenterRequestNonce: Int = 0,
   isResolvingLocation: Boolean = false,
+  favoriteIds: Set<String> = emptySet(),
+  currentUserId: String? = null,
+  isSubmittingReview: Boolean = false,
+  reviewFeedback: String? = null,
+  isFirestoreConfigured: Boolean = true,
+  firestoreDisabledMessage: String? = null,
+  observeBusinessFromFirestore: ((DirectoryBusiness) -> Flow<Result<DirectoryBusiness?>>)? = null,
+  observeReviewsFromFirestore: ((DirectoryBusiness) -> Flow<List<BusinessReview>>)? = null,
+  onToggleFavorite: (DirectoryBusiness) -> Unit = {},
+  onEditBusiness: ((DirectoryBusiness) -> Unit)? = null,
+  onSubmitReview: (DirectoryBusiness, Int, String) -> Unit = { _, _, _ -> },
+  onSignInRequest: () -> Unit = {},
   onFocusedBusinessConsumed: () -> Unit = {},
   onRequestMyLocation: (() -> Unit)? = null,
   isCompactPreview: Boolean = false,
@@ -241,6 +314,7 @@ fun DirectoryMapCanvas(
       PackageManager.PERMISSION_GRANTED
 
   var pinnedBusiness by remember { mutableStateOf<DirectoryBusiness?>(null) }
+  var selectedMarkerBusiness by remember { mutableStateOf<DirectoryBusiness?>(null) }
   var hasMovedMap by remember { mutableStateOf(false) }
   var suppressMoveUntilMs by remember { mutableLongStateOf(System.currentTimeMillis() + 900L) }
   var mapViewRef by remember { mutableStateOf<MapView?>(null) }
@@ -414,30 +488,18 @@ fun DirectoryMapCanvas(
           }
         mapView.overlays.add(initialCenterMarker)
 
-        businesses.forEach { business ->
-          val marker =
-            Marker(mapView).apply {
-              position = business.latLng.toOsmGeoPoint()
-              title = business.name
-              snippet = "${business.categoryName} • ${business.address}"
-              setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-              icon =
-                iconCache.getOrPut(business.markerColorArgb) {
-                  createCategoryPinDrawable(mapView.context, business.markerColorArgb)
-                }
-              setOnMarkerClickListener { _, _ ->
-                if (isCompactPreview) {
-                  onBusinessClick(business)
-                } else {
-                  pinnedBusiness = business
-                  suppressMoveUntilMs = System.currentTimeMillis() + 600L
-                  mapView.controller.animateTo(position)
-                }
-                true
-              }
-            }
-          mapView.overlays.add(marker)
-        }
+        addFirestoreBusinessMarkers(
+          mapView = mapView,
+          businesses = businesses,
+          iconCache = iconCache,
+          isCompactPreview = isCompactPreview,
+          onBusinessClick = onBusinessClick,
+          onPinBusiness = { business ->
+            pinnedBusiness = null
+            selectedMarkerBusiness = business
+            suppressMoveUntilMs = System.currentTimeMillis() + 600L
+          },
+        )
         mapView.invalidate()
       },
     )
@@ -732,6 +794,31 @@ fun DirectoryMapCanvas(
           }
         }
       }
+    }
+
+    selectedMarkerBusiness?.let { markerBusiness ->
+      MarkerBusinessBottomSheet(
+        business = markerBusiness,
+        isFavorite = favoriteIds.contains(markerBusiness.id),
+        currentUserId = currentUserId,
+        isSubmittingReview = isSubmittingReview,
+        reviewFeedback = reviewFeedback,
+        isFirestoreConfigured = isFirestoreConfigured,
+        firestoreDisabledMessage = firestoreDisabledMessage,
+        observeBusinessFromFirestore = observeBusinessFromFirestore,
+        observeReviewsFromFirestore = observeReviewsFromFirestore,
+        onToggleFavorite = { onToggleFavorite(markerBusiness) },
+        onEditBusiness =
+          onEditBusiness?.let { editHandler ->
+            { target ->
+              selectedMarkerBusiness = null
+              editHandler(target)
+            }
+          },
+        onSubmitReview = onSubmitReview,
+        onSignInRequest = onSignInRequest,
+        onDismiss = { selectedMarkerBusiness = null },
+      )
     }
   }
 }

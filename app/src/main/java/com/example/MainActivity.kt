@@ -399,6 +399,19 @@ fun GuiaGenioApp(
                     onSearchInArea = directoryViewModel::searchInMapArea,
                     onSelectApprovedBusiness =
                       directoryViewModel::selectApprovedAutocompleteBusiness,
+                    currentUserId = authState.currentUser?.uid,
+                    isSubmittingReview = isSubmittingReview,
+                    reviewFeedback = reviewFeedback,
+                    isFirestoreConfigured = isFirestoreConfigured,
+                    firestoreDisabledMessage = firestoreDisabledMessage,
+                    observeBusinessFromFirestore = directoryViewModel::observeFirestoreBusiness,
+                    observeReviewsFromFirestore = directoryViewModel::observeFirestoreReviews,
+                    onEditBusiness = { target ->
+                      directoryViewModel.closeBusinessDetail()
+                      myBusinessesViewModel.openEditFromDirectoryBusiness(target)
+                    },
+                    onSubmitReview = directoryViewModel::submitReview,
+                    onSignInRequest = { myBusinessesViewModel.signInWithGoogle(context) },
                   )
 
                 GuiaGenioTab.MAP ->
@@ -413,6 +426,19 @@ fun GuiaGenioApp(
                     focusedBusiness = focusedMapBusiness,
                     userGpsCoordinate = userGpsCoordinate,
                     gpsCenterRequestNonce = gpsCenterRequestNonce,
+                    favoriteIds = favoriteIds,
+                    currentUserId = authState.currentUser?.uid,
+                    isSubmittingReview = isSubmittingReview,
+                    reviewFeedback = reviewFeedback,
+                    observeBusinessFromFirestore = directoryViewModel::observeFirestoreBusiness,
+                    observeReviewsFromFirestore = directoryViewModel::observeFirestoreReviews,
+                    onToggleFavorite = directoryViewModel::toggleFavorite,
+                    onEditBusiness = { target ->
+                      directoryViewModel.closeBusinessDetail()
+                      myBusinessesViewModel.openEditFromDirectoryBusiness(target)
+                    },
+                    onSubmitReview = directoryViewModel::submitReview,
+                    onSignInRequest = { myBusinessesViewModel.signInWithGoogle(context) },
                     onMapSearchQueryChange = directoryViewModel::onMapSearchQueryChange,
                     onFocusedBusinessConsumed = directoryViewModel::clearFocusedMapBusiness,
                     onSelectLocality = directoryViewModel::selectLocality,

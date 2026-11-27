@@ -93,6 +93,31 @@ class PlacesRepository(
       }
     }
 
+  suspend fun geocodeAddressWithNominatim(address: String, locality: LocalityRegion): Result<Pair<Double, Double>?> =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        val trimmed = address.trim()
+        if (trimmed.isBlank()) return@runCatching null
+        val queryParam = java.net.URLEncoder.encode("$trimmed, ${locality.name}", "UTF-8")
+        val url = "https://nominatim.openstreetmap.org/search?q=$queryParam&format=json&limit=1"
+        val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+        client.newCall(request).execute().use { response ->
+          if (!response.isSuccessful) throw IllegalStateException("Nominatim respondió ${response.code}")
+          val body = response.body?.string().orEmpty()
+          val array = JSONArray(body)
+          if (array.length() == 0) return@use null
+          val obj = array.getJSONObject(0)
+          val lat = obj.optString("lat").toDoubleOrNull()
+          val lon = obj.optString("lon").toDoubleOrNull()
+          if (lat != null && lon != null) {
+            Pair(lat, lon)
+          } else {
+            null
+          }
+        }
+      }
+    }
+
   private fun filterBusinesses(businesses: List<DirectoryBusiness>, query: String, openNowOnly: Boolean, deliveryHint: Boolean): List<DirectoryBusiness> {
     val text = query.trim().lowercase(Locale("es", "AR"))
     return businesses.filter { business ->

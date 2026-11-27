@@ -501,8 +501,8 @@ class MyBusinessesViewModel(
           if (coord != null) {
             _formState.update {
               it.copy(
-                latitude = coord.latitude,
-                longitude = coord.longitude,
+                latitude = coord.first,
+                longitude = coord.second,
                 isGeocodingAddress = false,
               )
             }

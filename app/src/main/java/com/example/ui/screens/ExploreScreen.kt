@@ -66,6 +66,7 @@ import androidx.compose.ui.zIndex
 import com.example.R
 import com.example.data.places.PlaceAutocompleteSuggestion
 import com.example.domain.model.BusinessCategory
+import com.example.domain.model.BusinessReview
 import com.example.domain.model.DirectoryBusiness
 import com.example.domain.model.DirectoryCategories
 import com.example.domain.model.DirectoryResultsState
@@ -77,6 +78,7 @@ import com.example.ui.components.BusinessCard
 import com.example.ui.components.PatagoniaHeroBanner
 import com.example.ui.components.PlacesAutocompleteDropdown
 import com.example.ui.components.PlacesAutocompleteField
+import kotlinx.coroutines.flow.Flow
 
 @Composable
 fun ExploreScreen(
@@ -103,6 +105,16 @@ fun ExploreScreen(
   onSearchInArea: (GeoPointCoord) -> Unit,
   modifier: Modifier = Modifier,
   onSelectApprovedBusiness: (DirectoryBusiness) -> Unit = onBusinessClick,
+  currentUserId: String? = null,
+  isSubmittingReview: Boolean = false,
+  reviewFeedback: String? = null,
+  isFirestoreConfigured: Boolean = true,
+  firestoreDisabledMessage: String? = null,
+  observeBusinessFromFirestore: ((DirectoryBusiness) -> Flow<Result<DirectoryBusiness?>>)? = null,
+  observeReviewsFromFirestore: ((DirectoryBusiness) -> Flow<List<BusinessReview>>)? = null,
+  onEditBusiness: ((DirectoryBusiness) -> Unit)? = null,
+  onSubmitReview: (DirectoryBusiness, Int, String) -> Unit = { _, _, _ -> },
+  onSignInRequest: () -> Unit = {},
 ) {
   val allCategories = listOf(DirectoryCategories.AllCategory) + DirectoryCategories.items
   var showInlineMapCard by rememberSaveable { mutableStateOf(true) }
@@ -292,6 +304,18 @@ fun ExploreScreen(
                     selectedLocality = uiControl.selectedLocality,
                     resultsState = resultsState,
                     focusedBusiness = focusedMapBusiness,
+                    favoriteIds = favoriteIds,
+                    currentUserId = currentUserId,
+                    isSubmittingReview = isSubmittingReview,
+                    reviewFeedback = reviewFeedback,
+                    isFirestoreConfigured = isFirestoreConfigured,
+                    firestoreDisabledMessage = firestoreDisabledMessage,
+                    observeBusinessFromFirestore = observeBusinessFromFirestore,
+                    observeReviewsFromFirestore = observeReviewsFromFirestore,
+                    onToggleFavorite = onToggleFavorite,
+                    onEditBusiness = onEditBusiness,
+                    onSubmitReview = onSubmitReview,
+                    onSignInRequest = onSignInRequest,
                     onFocusedBusinessConsumed = onClearFocusedMapBusiness,
                     onBusinessClick = onBusinessClick,
                     onSearchInArea = onSearchInArea,
@@ -305,6 +329,18 @@ fun ExploreScreen(
                 selectedLocality = uiControl.selectedLocality,
                 resultsState = resultsState,
                 focusedBusiness = focusedMapBusiness,
+                favoriteIds = favoriteIds,
+                currentUserId = currentUserId,
+                isSubmittingReview = isSubmittingReview,
+                reviewFeedback = reviewFeedback,
+                isFirestoreConfigured = isFirestoreConfigured,
+                firestoreDisabledMessage = firestoreDisabledMessage,
+                observeBusinessFromFirestore = observeBusinessFromFirestore,
+                observeReviewsFromFirestore = observeReviewsFromFirestore,
+                onToggleFavorite = onToggleFavorite,
+                onEditBusiness = onEditBusiness,
+                onSubmitReview = onSubmitReview,
+                onSignInRequest = onSignInRequest,
                 onFocusedBusinessConsumed = onClearFocusedMapBusiness,
                 onBusinessClick = onBusinessClick,
                 onSearchInArea = onSearchInArea,
@@ -323,6 +359,18 @@ fun ExploreScreen(
                     selectedLocality = uiControl.selectedLocality,
                     resultsState = resultsState,
                     focusedBusiness = focusedMapBusiness,
+                    favoriteIds = favoriteIds,
+                    currentUserId = currentUserId,
+                    isSubmittingReview = isSubmittingReview,
+                    reviewFeedback = reviewFeedback,
+                    isFirestoreConfigured = isFirestoreConfigured,
+                    firestoreDisabledMessage = firestoreDisabledMessage,
+                    observeBusinessFromFirestore = observeBusinessFromFirestore,
+                    observeReviewsFromFirestore = observeReviewsFromFirestore,
+                    onToggleFavorite = onToggleFavorite,
+                    onEditBusiness = onEditBusiness,
+                    onSubmitReview = onSubmitReview,
+                    onSignInRequest = onSignInRequest,
                     onFocusedBusinessConsumed = onClearFocusedMapBusiness,
                     onBusinessClick = onBusinessClick,
                     onSearchInArea = onSearchInArea,
