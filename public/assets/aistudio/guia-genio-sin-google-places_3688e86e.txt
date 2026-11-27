@@ -1,0 +1,151 @@
+diff --git a/app/src/main/java/com/example/data/places/GooglePlacesSyncService.kt b/app/src/main/java/com/example/data/places/GooglePlacesSyncService.kt
+index b8d3183..8d4626b 100644
+--- a/app/src/main/java/com/example/data/places/GooglePlacesSyncService.kt
++++ b/app/src/main/java/com/example/data/places/GooglePlacesSyncService.kt
+@@ -358,6 +358,14 @@ class GooglePlacesSyncService(
+   }
+ 
+   companion object {
++    /**
++     * La carga masiva desde Google Places dentro de la app está desactivada: guardaba
++     * teléfono, web, horarios y resumen en Room (y de ahí iban a Firestore), cosa que los
++     * términos de Google Maps Platform restringen. Para recolectar IDs usá `places_ids_sync.py`.
++     * Verificá los términos vigentes antes de volver a activarla.
++     */
++    const val IN_APP_GOOGLE_SYNC_ENABLED = false
++
+     const val PLACES_TEXT_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText"
+     const val PLACES_FIELD_MASK =
+       "places.id,places.displayName,places.formattedAddress,places.shortFormattedAddress,places.location,places.nationalPhoneNumber,places.internationalPhoneNumber,places.websiteUri,places.primaryType,places.types,places.regularOpeningHours,places.currentOpeningHours,places.delivery,places.editorialSummary,nextPageToken"
+diff --git a/app/src/main/java/com/example/data/remote/FirestoreDirectoryRepository.kt b/app/src/main/java/com/example/data/remote/FirestoreDirectoryRepository.kt
+index 84866b4..ac485b6 100644
+--- a/app/src/main/java/com/example/data/remote/FirestoreDirectoryRepository.kt
++++ b/app/src/main/java/com/example/data/remote/FirestoreDirectoryRepository.kt
+@@ -265,6 +265,10 @@ class FirestoreDirectoryRepository internal constructor(
+       val (db, uid) = requireAuthenticatedFirestore()
+       if (places.isEmpty()) return Result.success(0)
+ 
++      // Los comercios con origen Google Places no se redistribuyen vía Firestore.
++      val uploadable = places.filter { isUploadableSource(it.source) }
++      if (uploadable.isEmpty()) return Result.success(0)
++
+       val existingSnap =
+         db.collection(FirestoreCollections.BUSINESSES)
+           .whereEqualTo("userId", uid)
+@@ -273,7 +277,7 @@ class FirestoreDirectoryRepository internal constructor(
+       val existingIds = existingSnap.documents.map { it.id }.toSet()
+ 
+       val candidates =
+-        places.mapNotNull { place ->
++        uploadable.mapNotNull { place ->
+           val docId = sanitizeDocId("import_${uid.take(12)}_${place.placeId}")
+           if (docId.isBlank() || docId in existingIds) {
+             null
+@@ -587,6 +591,10 @@ class FirestoreDirectoryRepository internal constructor(
+       return rawId
+     }
+ 
++    /** `false` para el contenido que vino de Google Places (no se sube a Firestore). */
++    fun isUploadableSource(source: String): Boolean =
++      runCatching { BusinessSource.valueOf(source) }.getOrNull() != BusinessSource.GOOGLE_MAPS
++
+     fun buildSanitizedPendingImportListing(
+       place: ImportedPlaceEntity,
+       ownerUid: String,
+diff --git a/app/src/main/java/com/example/ui/MyBusinessesViewModel.kt b/app/src/main/java/com/example/ui/MyBusinessesViewModel.kt
+index 6266a9a..69f5e0a 100644
+--- a/app/src/main/java/com/example/ui/MyBusinessesViewModel.kt
++++ b/app/src/main/java/com/example/ui/MyBusinessesViewModel.kt
+@@ -550,6 +550,11 @@ class MyBusinessesViewModel(
+   }
+ 
+   fun syncAllCitiesGooglePlaces() {
++    if (!GooglePlacesSyncService.IN_APP_GOOGLE_SYNC_ENABLED) {
++      _feedbackMessage.value =
++        "La carga desde Google Places está desactivada en la app. Cargá desde OpenStreetMap."
++      return
++    }
+     val service = syncService ?: return
+     if (service.progress.value.isRunning) return
+     viewModelScope.launch {
+@@ -614,7 +619,7 @@ class MyBusinessesViewModel(
+             if (uploaded > 0) {
+               "Se subieron $uploaded comercios a Firestore (estado pendiente de moderación)."
+             } else {
+-              "Todos los comercios cargados ya estaban sincronizados en Firestore."
++              "No se subieron comercios nuevos. Los de Google Places no se suben a Firestore."
+             }
+         },
+         onFailure = { err ->
+diff --git a/app/src/main/java/com/example/ui/screens/MyBusinessesScreen.kt b/app/src/main/java/com/example/ui/screens/MyBusinessesScreen.kt
+index 4ee6381..5b9066f 100644
+--- a/app/src/main/java/com/example/ui/screens/MyBusinessesScreen.kt
++++ b/app/src/main/java/com/example/ui/screens/MyBusinessesScreen.kt
+@@ -79,6 +79,7 @@ import com.example.data.auth.AuthUiState
+ import com.example.data.auth.BusinessOwnerUser
+ import com.example.data.local.PublishedBusinessEntity
+ import com.example.data.places.CitySyncProgress
++import com.example.data.places.GooglePlacesSyncService
+ import com.example.domain.model.DirectoryBusiness
+ import com.example.domain.model.DirectoryCategories
+ import com.example.domain.model.LocalityRegion
+@@ -791,7 +792,7 @@ private fun MultiCityDatabaseSyncCard(
+         color = MaterialTheme.colorScheme.onSurfaceVariant,
+       )
+ 
+-      if (!isGoogleMapsKeyConfigured) {
++      if (GooglePlacesSyncService.IN_APP_GOOGLE_SYNC_ENABLED && !isGoogleMapsKeyConfigured) {
+         Surface(
+           shape = RoundedCornerShape(12.dp),
+           color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+@@ -855,7 +856,7 @@ private fun MultiCityDatabaseSyncCard(
+         }
+       }
+ 
+-      if (isGoogleMapsKeyConfigured) {
++      if (GooglePlacesSyncService.IN_APP_GOOGLE_SYNC_ENABLED && isGoogleMapsKeyConfigured) {
+         Button(
+           onClick = onSyncGooglePlaces,
+           enabled = !progress.isRunning,
+@@ -869,7 +870,7 @@ private fun MultiCityDatabaseSyncCard(
+           Spacer(modifier = Modifier.width(8.dp))
+           Text(stringResource(R.string.sync_cities_google_cta))
+         }
+-      } else {
++      } else if (GooglePlacesSyncService.IN_APP_GOOGLE_SYNC_ENABLED) {
+         OutlinedButton(
+           onClick = onSyncGooglePlaces,
+           enabled = !progress.isRunning,
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 6e16214..1fa29d0 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -111,7 +111,7 @@
+     <string name="marker_sheet_close_cd">Cerrar detalle del comercio</string>
+ 
+     <string name="sync_cities_title">Carga Regional · 14 Ciudades</string>
+-    <string name="sync_cities_subtitle">Sincronizá comercios de Neuquén, Alto Valle y Vaca Muerta en la base local mediante la API oficial de Google Places o OpenStreetMap.</string>
++    <string name="sync_cities_subtitle">Sincronizá comercios de Neuquén, Alto Valle y Vaca Muerta en la base local desde OpenStreetMap.</string>
+     <string name="sync_cities_google_cta">Cargar Google Places (14 ciudades)</string>
+     <string name="sync_cities_osm_cta">Cargar OpenStreetMap (Gratis)</string>
+     <string name="sync_cities_firestore_cta">Subir %1$d comercios a Firestore</string>
+diff --git a/app/src/test/java/com/example/GooglePlacesSyncRobolectricTest.kt b/app/src/test/java/com/example/GooglePlacesSyncRobolectricTest.kt
+index 30d1450..420aacd 100644
+--- a/app/src/test/java/com/example/GooglePlacesSyncRobolectricTest.kt
++++ b/app/src/test/java/com/example/GooglePlacesSyncRobolectricTest.kt
+@@ -207,6 +207,15 @@ class GooglePlacesSyncRobolectricTest {
+     assertEquals("Taller Confluencia", repository.importedPlaces.first().first().name)
+   }
+ 
++  @Test
++  fun `Google Places sourced businesses are not uploadable to Firestore`() {
++    assertFalse(FirestoreDirectoryRepository.isUploadableSource(BusinessSource.GOOGLE_MAPS.name))
++    assertTrue(FirestoreDirectoryRepository.isUploadableSource(BusinessSource.OPENSTREETMAP.name))
++    assertTrue(FirestoreDirectoryRepository.isUploadableSource(BusinessSource.USER_PUBLISHED.name))
++    assertTrue(FirestoreDirectoryRepository.isUploadableSource("valor_desconocido"))
++    assertFalse(GooglePlacesSyncService.IN_APP_GOOGLE_SYNC_ENABLED)
++  }
++
+   @Test
+   fun `buildSanitizedPendingImportListing clamps long fields and enforces PENDING status`() {
+     val entity =
