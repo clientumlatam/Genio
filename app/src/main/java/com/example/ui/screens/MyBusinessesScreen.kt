@@ -109,7 +109,9 @@ fun MyBusinessesScreen(
   importedPlacesCount: Int = 0,
   citySyncProgress: CitySyncProgress = CitySyncProgress(),
   isGoogleMapsKeyConfigured: Boolean = false,
+  isGeoapifyKeyConfigured: Boolean = false,
   isUploadingImportedToFirestore: Boolean = false,
+  onSyncFreeAllCities: () -> Unit = {},
   onSyncGooglePlaces: () -> Unit = {},
   onSyncOpenStreetMap: () -> Unit = {},
   onUploadImportedToFirestore: () -> Unit = {},
@@ -184,8 +186,10 @@ fun MyBusinessesScreen(
             importedPlacesCount = importedPlacesCount,
             progress = citySyncProgress,
             isGoogleMapsKeyConfigured = isGoogleMapsKeyConfigured,
+            isGeoapifyKeyConfigured = isGeoapifyKeyConfigured,
             canUploadToFirestore = false,
             isUploadingToFirestore = isUploadingImportedToFirestore,
+            onSyncFreeAllCities = onSyncFreeAllCities,
             onSyncGooglePlaces = onSyncGooglePlaces,
             onSyncOpenStreetMap = onSyncOpenStreetMap,
             onUploadToFirestore = onUploadImportedToFirestore,
@@ -246,8 +250,10 @@ fun MyBusinessesScreen(
             importedPlacesCount = importedPlacesCount,
             progress = citySyncProgress,
             isGoogleMapsKeyConfigured = isGoogleMapsKeyConfigured,
+            isGeoapifyKeyConfigured = isGeoapifyKeyConfigured,
             canUploadToFirestore = isFirestoreConfigured,
             isUploadingToFirestore = isUploadingImportedToFirestore,
+            onSyncFreeAllCities = onSyncFreeAllCities,
             onSyncGooglePlaces = onSyncGooglePlaces,
             onSyncOpenStreetMap = onSyncOpenStreetMap,
             onUploadToFirestore = onUploadImportedToFirestore,
@@ -736,8 +742,10 @@ private fun MultiCityDatabaseSyncCard(
   importedPlacesCount: Int,
   progress: CitySyncProgress,
   isGoogleMapsKeyConfigured: Boolean,
+  isGeoapifyKeyConfigured: Boolean,
   canUploadToFirestore: Boolean,
   isUploadingToFirestore: Boolean,
+  onSyncFreeAllCities: () -> Unit,
   onSyncGooglePlaces: () -> Unit,
   onSyncOpenStreetMap: () -> Unit,
   onUploadToFirestore: () -> Unit,
@@ -791,7 +799,46 @@ private fun MultiCityDatabaseSyncCard(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
 
-      if (!isGoogleMapsKeyConfigured) {
+      LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        item(key = "source_osm") {
+          StatusPill(
+            text = "OpenStreetMap · Activa ($0)",
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+          )
+        }
+        item(key = "source_geoapify") {
+          StatusPill(
+            text =
+              if (isGeoapifyKeyConfigured) "Geoapify Free · Key OK"
+              else "Geoapify Free · Sin key",
+            containerColor =
+              if (isGeoapifyKeyConfigured) MaterialTheme.colorScheme.tertiaryContainer
+              else MaterialTheme.colorScheme.surfaceVariant,
+            contentColor =
+              if (isGeoapifyKeyConfigured) MaterialTheme.colorScheme.onTertiaryContainer
+              else MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        item(key = "source_google") {
+          StatusPill(
+            text =
+              if (isGoogleMapsKeyConfigured) "Google Places · Key OK"
+              else "Google Places · Sin key",
+            containerColor =
+              if (isGoogleMapsKeyConfigured) MaterialTheme.colorScheme.tertiaryContainer
+              else MaterialTheme.colorScheme.surfaceVariant,
+            contentColor =
+              if (isGoogleMapsKeyConfigured) MaterialTheme.colorScheme.onTertiaryContainer
+              else MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+
+      if (!isGoogleMapsKeyConfigured || !isGeoapifyKeyConfigured) {
         Surface(
           shape = RoundedCornerShape(12.dp),
           color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
@@ -855,34 +902,32 @@ private fun MultiCityDatabaseSyncCard(
         }
       }
 
-      if (isGoogleMapsKeyConfigured) {
-        Button(
-          onClick = onSyncGooglePlaces,
-          enabled = !progress.isRunning,
-          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sync_google_places_button"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.TravelExplore,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-          )
-          Spacer(modifier = Modifier.width(8.dp))
-          Text(stringResource(R.string.sync_cities_google_cta))
-        }
-      } else {
-        OutlinedButton(
-          onClick = onSyncGooglePlaces,
-          enabled = !progress.isRunning,
-          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sync_google_places_button"),
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.TravelExplore,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp),
-          )
-          Spacer(modifier = Modifier.width(8.dp))
-          Text(stringResource(R.string.sync_cities_google_cta))
-        }
+      Button(
+        onClick = onSyncFreeAllCities,
+        enabled = !progress.isRunning,
+        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sync_free_all_cities_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Public,
+          contentDescription = null,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(stringResource(R.string.sync_cities_free_all_cta))
+      }
+
+      OutlinedButton(
+        onClick = onSyncGooglePlaces,
+        enabled = !progress.isRunning,
+        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sync_google_places_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.TravelExplore,
+          contentDescription = null,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(stringResource(R.string.sync_cities_google_cta))
       }
 
       FilledTonalButton(

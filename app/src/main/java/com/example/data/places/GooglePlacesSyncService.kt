@@ -54,11 +54,14 @@ class GooglePlacesSyncService(
   private val placesRepository: PlacesRepository,
   private val client: OkHttpClient = OkHttpClient(),
   private val apiKeyProvider: () -> String = { BuildConfig.GOOGLE_MAPS_API_KEY },
+  private val geoapifyApiKeyProvider: () -> String = { BuildConfig.GEOAPIFY_API_KEY },
 ) {
   private val _progress = MutableStateFlow(CitySyncProgress())
   val progress: StateFlow<CitySyncProgress> = _progress.asStateFlow()
 
   fun isGoogleMapsApiKeyReady(): Boolean = isGoogleMapsApiKeyConfigured(apiKeyProvider())
+
+  fun isGeoapifyApiKeyReady(): Boolean = isGeoapifyApiKeyConfigured(geoapifyApiKeyProvider())
 
   /**
    * Sincroniza comercios de todas las ciudades configuradas en [PatagonianLocalities.all]
@@ -209,7 +212,8 @@ class GooglePlacesSyncService(
 
   /**
    * Alternativa gratuita sin clave API: recorre todas las ciudades de Guía Genio en
-   * OpenStreetMap / Overpass y persiste los resultados en Room (`imported_places`).
+   * OpenStreetMap / Overpass (consulta completa de comercios, talleres, oficinas,
+   * farmacias, gastronomía y servicios) y persiste los resultados en Room (`imported_places`).
    */
   suspend fun syncAllCitiesOpenStreetMap(
     localities: List<LocalityRegion> = PatagonianLocalities.all,
@@ -217,7 +221,7 @@ class GooglePlacesSyncService(
     _progress.value =
       CitySyncProgress(
         isRunning = true,
-        sourceLabel = "OpenStreetMap Overpass",
+        sourceLabel = "OpenStreetMap Completo",
         totalCities = localities.size,
         completedCities = 0,
         currentCityName = localities.firstOrNull()?.name.orEmpty(),
@@ -237,15 +241,7 @@ class GooglePlacesSyncService(
             statusMessage = "Descargando ${locality.name} (${index + 1}/${localities.size})…",
           )
 
-        val result =
-          placesRepository.searchBusinesses(
-            query = "",
-            locality = locality,
-            category = DirectoryCategories.AllCategory,
-            openNowOnly = false,
-            deliveryHint = false,
-            searchCenterOverride = null,
-          )
+        val result = placesRepository.searchAllCityBusinessesOverpass(locality)
 
         result.onSuccess { list ->
           if (list.isNotEmpty()) {
@@ -293,6 +289,176 @@ class GooglePlacesSyncService(
           statusMessage = null,
         )
       Result.failure(e)
+    }
+  }
+
+  /**
+   * Sincronización unificada gratuita de las 14 ciudades:
+   * 1) OpenStreetMap Overpass completo ($0 / sin API key),
+   * 2) Geoapify Places API v2 (si `GEOAPIFY_API_KEY` está configurada; 3.000/día gratis sin tarjeta),
+   * 3) Google Places API (New) (si `GOOGLE_MAPS_API_KEY` está configurada; cuota gratis mensual).
+   */
+  suspend fun syncAllCitiesFreeSources(
+    localities: List<LocalityRegion> = PatagonianLocalities.all,
+  ): Result<Int> = withContext(Dispatchers.IO) {
+    val googleKey = apiKeyProvider().trim()
+    val hasGoogleKey = isGoogleMapsApiKeyConfigured(googleKey)
+    val geoapifyKey = geoapifyApiKeyProvider().trim()
+    val hasGeoapifyKey = isGeoapifyApiKeyConfigured(geoapifyKey)
+
+    val activeSources =
+      buildList {
+        add("OpenStreetMap")
+        if (hasGeoapifyKey) add("Geoapify Free")
+        if (hasGoogleKey) add("Google Places")
+      }.joinToString(" + ")
+
+    _progress.value =
+      CitySyncProgress(
+        isRunning = true,
+        sourceLabel = activeSources,
+        totalCities = localities.size,
+        completedCities = 0,
+        currentCityName = localities.firstOrNull()?.name.orEmpty(),
+        loadedPlacesCount = 0,
+        statusMessage = "Sincronizando ${localities.size} ciudades con $activeSources…",
+      )
+
+    val uniquePlaceIds = HashSet<String>()
+    var totalSaved = 0
+    var googleDisabledMidRun = false
+
+    try {
+      localities.forEachIndexed { index, locality ->
+        _progress.value =
+          _progress.value.copy(
+            completedCities = index,
+            currentCityName = locality.name,
+            statusMessage = "Cargando ${locality.name} (${index + 1}/${localities.size})…",
+          )
+
+        val mergedByKey = LinkedHashMap<String, DirectoryBusiness>()
+
+        // 1. OpenStreetMap Overpass completo (sin API key)
+        placesRepository.searchAllCityBusinessesOverpass(locality).onSuccess { osmList ->
+          osmList.forEach { business ->
+            mergedByKey[dedupeKey(business)] = business
+          }
+        }
+
+        // 2. Geoapify Places Free Tier (si GEOAPIFY_API_KEY está configurada)
+        if (hasGeoapifyKey) {
+          fetchGeoapifyCityPlaces(geoapifyKey, locality).onSuccess { geoList ->
+            geoList.forEach { business ->
+              val key = dedupeKey(business)
+              val existing = mergedByKey[key]
+              if (existing == null || richnessScore(business) > richnessScore(existing)) {
+                mergedByKey[key] = business
+              }
+            }
+          }
+        }
+
+        // 3. Google Places API (New) Free Monthly Quota (si GOOGLE_MAPS_API_KEY está configurada)
+        if (hasGoogleKey && !googleDisabledMidRun) {
+          for (querySeed in GOOGLE_CATEGORY_SEEDS) {
+            val category = DirectoryCategories.findById(querySeed.categoryId)
+            val pageResult =
+              fetchGoogleTextSearchPage(
+                apiKey = googleKey,
+                textQuery = "${querySeed.queryText} en ${locality.name}, ${locality.province}, Argentina",
+                locality = locality,
+                fallbackCategory = category,
+                pageToken = null,
+              )
+            if (pageResult.isFailure) {
+              val errMsg = pageResult.exceptionOrNull()?.message.orEmpty()
+              if (errMsg.contains("401") || errMsg.contains("403")) {
+                googleDisabledMidRun = true
+                break
+              }
+              continue
+            }
+            pageResult.getOrNull()?.businesses.orEmpty().forEach { gBusiness ->
+              val key = dedupeKey(gBusiness)
+              val existing = mergedByKey[key]
+              if (existing == null || gBusiness.source == BusinessSource.GOOGLE_MAPS) {
+                mergedByKey[key] = gBusiness
+              }
+            }
+          }
+        }
+
+        if (mergedByKey.isNotEmpty()) {
+          val entities =
+            mergedByKey.values.map { business ->
+              uniquePlaceIds.add(business.id)
+              ImportedPlaceEntity.fromDirectoryBusiness(business, localityId = locality.id)
+            }
+          publishedRepository.saveImportedPlaces(entities)
+          totalSaved = uniquePlaceIds.size
+        }
+
+        _progress.value =
+          _progress.value.copy(
+            completedCities = index + 1,
+            loadedPlacesCount = totalSaved,
+            statusMessage = "${locality.name} lista · $totalSaved comercios ($activeSources)",
+          )
+
+        if (index < localities.lastIndex) {
+          delay(200L)
+        }
+      }
+
+      val finalMsg =
+        "Sincronización gratuita completa: $totalSaved comercios cargados desde $activeSources."
+      _progress.value =
+        _progress.value.copy(
+          isRunning = false,
+          completedCities = localities.size,
+          loadedPlacesCount = totalSaved,
+          statusMessage = finalMsg,
+          errorMessage = null,
+        )
+      Result.success(totalSaved)
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      val msg = e.localizedMessage ?: "Error al sincronizar comercios con fuentes gratuitas."
+      _progress.value =
+        _progress.value.copy(
+          isRunning = false,
+          errorMessage = msg,
+          statusMessage = null,
+        )
+      Result.failure(e)
+    }
+  }
+
+  private fun fetchGeoapifyCityPlaces(
+    apiKey: String,
+    locality: LocalityRegion,
+  ): Result<List<DirectoryBusiness>> = runCatching {
+    val radiusMeters = locality.radiusMeters.toInt().coerceIn(2500, 18000)
+    val url =
+      "$GEOAPIFY_PLACES_URL?categories=$GEOAPIFY_CATEGORIES&filter=circle:${locality.longitude},${locality.latitude},$radiusMeters&limit=120&lang=es&apiKey=$apiKey"
+    val request =
+      Request.Builder()
+        .url(url)
+        .header("User-Agent", PlacesRepository.USER_AGENT)
+        .get()
+        .build()
+    client.newCall(request).execute().use { response ->
+      val body = response.body?.string().orEmpty()
+      if (!response.isSuccessful) {
+        throw IllegalStateException("Geoapify respondió HTTP ${response.code}")
+      }
+      parseGeoapifyPlacesResponse(
+        rawJson = body,
+        locality = locality,
+        referenceCenter = locality.latLng,
+      )
     }
   }
 
@@ -359,6 +525,9 @@ class GooglePlacesSyncService(
 
   companion object {
     const val PLACES_TEXT_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText"
+    const val GEOAPIFY_PLACES_URL = "https://api.geoapify.com/v2/places"
+    const val GEOAPIFY_CATEGORIES =
+      "commercial,catering,service,healthcare,accommodation,education,building.commercial"
     const val PLACES_FIELD_MASK =
       "places.id,places.displayName,places.formattedAddress,places.shortFormattedAddress,places.location,places.nationalPhoneNumber,places.internationalPhoneNumber,places.websiteUri,places.primaryType,places.types,places.regularOpeningHours,places.currentOpeningHours,places.delivery,places.editorialSummary,nextPageToken"
 
@@ -378,16 +547,172 @@ class GooglePlacesSyncService(
         GoogleCategorySeed("servicios_profesionales", "estudios contables inmobiliarias escribanias tecnologia"),
       )
 
-    fun isGoogleMapsApiKeyConfigured(rawKey: String = BuildConfig.GOOGLE_MAPS_API_KEY): Boolean {
+    fun isGoogleMapsApiKeyConfigured(rawKey: String = BuildConfig.GOOGLE_MAPS_API_KEY): Boolean =
+      isFreeApiKeyConfigured(rawKey, placeholder = "MY_GOOGLE_MAPS_API_KEY")
+
+    fun isGeoapifyApiKeyConfigured(rawKey: String = BuildConfig.GEOAPIFY_API_KEY): Boolean =
+      isFreeApiKeyConfigured(rawKey, placeholder = "MY_GEOAPIFY_API_KEY")
+
+    fun isFreeApiKeyConfigured(rawKey: String, placeholder: String = ""): Boolean {
       val trimmed = rawKey.trim()
       if (trimmed.length < 16) return false
       val upper = trimmed.uppercase(Locale.US)
-      return upper != "MY_GOOGLE_MAPS_API_KEY" &&
+      return upper != placeholder.uppercase(Locale.US) &&
+        upper != "MY_GOOGLE_MAPS_API_KEY" &&
+        upper != "MY_GEOAPIFY_API_KEY" &&
         !upper.startsWith("YOUR_") &&
         !upper.startsWith("REPLACE_") &&
         !upper.contains("PLACEHOLDER") &&
         !upper.contains("TODO") &&
         !upper.contains("EXAMPLE")
+    }
+
+    private fun dedupeKey(business: DirectoryBusiness): String {
+      val normalizedName =
+        business.name
+          .lowercase(Locale("es", "AR"))
+          .replace(Regex("[^a-z0-9]"), "")
+          .take(24)
+      val latGrid = Math.round(business.latitude * 2500.0)
+      val lngGrid = Math.round(business.longitude * 2500.0)
+      return "${normalizedName}_${latGrid}_${lngGrid}"
+    }
+
+    private fun richnessScore(business: DirectoryBusiness): Int {
+      var score = 0
+      if (!business.phoneNumber.isNullOrBlank()) score += 2
+      if (!business.whatsappNumber.isNullOrBlank()) score += 2
+      if (!business.websiteUri.isNullOrBlank()) score += 1
+      if (!business.openingHoursRaw.isNullOrBlank()) score += 2
+      if (business.address.isNotBlank() && business.address != "Dirección no informada") score += 1
+      return score
+    }
+
+    fun parseGeoapifyPlacesResponse(
+      rawJson: String,
+      locality: LocalityRegion,
+      referenceCenter: GeoPointCoord = locality.latLng,
+    ): List<DirectoryBusiness> {
+      if (rawJson.isBlank()) return emptyList()
+      return try {
+        val features = JSONObject(rawJson).optJSONArray("features") ?: JSONArray()
+        val results = mutableListOf<DirectoryBusiness>()
+        for (i in 0 until features.length()) {
+          val feature = features.optJSONObject(i) ?: continue
+          val props = feature.optJSONObject("properties") ?: continue
+          val name = props.optString("name").trim()
+          if (name.isBlank()) continue
+
+          val coords = feature.optJSONObject("geometry")?.optJSONArray("coordinates")
+          val lon = coords?.optDouble(0, Double.NaN) ?: Double.NaN
+          val lat = coords?.optDouble(1, Double.NaN) ?: Double.NaN
+          if (lat.isNaN() || lon.isNaN()) continue
+
+          val categoriesArray = props.optJSONArray("categories") ?: JSONArray()
+          val categories =
+            buildList {
+              for (c in 0 until categoriesArray.length()) {
+                val cat = categoriesArray.optString(c).trim()
+                if (cat.isNotEmpty()) add(cat)
+              }
+            }
+          val category = inferCategoryFromGeoapifyCategories(categories)
+
+          val rawData = props.optJSONObject("datasource")?.optJSONObject("raw") ?: JSONObject()
+          val street = props.optString("street").trim()
+          val house = props.optString("housenumber").trim()
+          val address =
+            buildString {
+              append(street)
+              if (street.isNotBlank() && house.isNotBlank()) append(" ")
+              append(house)
+            }.ifBlank {
+              props.optString("address_line2").trim().ifBlank {
+                props.optString("formatted").trim().ifBlank { locality.name }
+              }
+            }
+
+          val phone =
+            rawData.optString("phone").ifBlank { rawData.optString("contact:phone") }.trim().ifBlank {
+              props.optJSONObject("contact")?.optString("phone")?.trim().orEmpty().ifBlank { null }
+            }
+          val whatsapp =
+            PlacesRepository.extractArgentineWhatsAppCandidate(
+              whatsappCandidate = rawData.optString("contact:whatsapp").trim().ifBlank { null },
+              alternatePhone = phone,
+            )
+          val website =
+            props.optString("website").ifBlank { rawData.optString("website") }
+              .ifBlank { rawData.optString("contact:website") }
+              .trim()
+              .ifBlank { null }
+          val openingHours =
+            props.optString("opening_hours").ifBlank { rawData.optString("opening_hours") }
+              .trim()
+              .ifBlank { null }
+          val description =
+            rawData.optString("description").trim().ifBlank {
+              "Geoapify Places · OpenStreetMap"
+            }
+
+          val rawPlaceId = props.optString("place_id").trim()
+          val stableId =
+            if (rawPlaceId.isNotBlank()) "geo_${rawPlaceId.take(40).replace("/", "_")}"
+            else "geo_${locality.id}_${name.hashCode()}_${lat.toBits()}"
+
+          results.add(
+            DirectoryBusiness(
+              id = stableId,
+              name = name,
+              categoryId = category.id,
+              categoryName = category.name,
+              localityName = locality.name,
+              address = address,
+              latitude = lat,
+              longitude = lon,
+              phoneNumber = phone,
+              whatsappNumber = whatsapp,
+              websiteUri = website,
+              description = description,
+              isOpenNow = PlacesRepository.evaluateOsmOpeningHours(openingHours, java.util.Calendar.getInstance()),
+              openingHoursRaw = openingHours,
+              hasDelivery = rawData.optString("delivery").equals("yes", ignoreCase = true),
+              source = BusinessSource.OPENSTREETMAP,
+              status = BusinessStatus.APPROVED,
+              distanceMeters = haversineMeters(referenceCenter, GeoPointCoord(lat, lon)),
+              markerColorArgb = category.markerColorArgb,
+            )
+          )
+        }
+        results.distinctBy { it.id }
+      } catch (_: Exception) {
+        emptyList()
+      }
+    }
+
+    fun inferCategoryFromGeoapifyCategories(categories: List<String>): BusinessCategory {
+      val joined = categories.joinToString(" ").lowercase(Locale.US)
+      return when {
+        "catering" in joined || "bakery" in joined ->
+          DirectoryCategories.findById("gastronomia")
+        "healthcare" in joined || "pharmacy" in joined ->
+          DirectoryCategories.findById("salud_farmacias")
+        "hardware" in joined || "building_materials" in joined ->
+          DirectoryCategories.findById("ferreterias_construccion")
+        "service.vehicle" in joined || "commercial.vehicle" in joined || "gas" in joined ->
+          DirectoryCategories.findById("automotores_talleres")
+        "supermarket" in joined || "food_and_drink" in joined || "convenience" in joined ->
+          DirectoryCategories.findById("supermercados_almacenes")
+        "elektronics" in joined || "electronics" in joined || "computers" in joined ->
+          DirectoryCategories.findById("tecnologia")
+        "clothing" in joined || "shoes" in joined ->
+          DirectoryCategories.findById("indumentaria")
+        "education" in joined ->
+          DirectoryCategories.findById("capacitacion")
+        "office" in joined || "financial" in joined || "accommodation" in joined ->
+          DirectoryCategories.findById("servicios_profesionales")
+        else -> DirectoryCategories.findById("vaca_muerta_industria")
+      }
     }
 
     fun parseGooglePlacesResponse(

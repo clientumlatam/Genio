@@ -26,6 +26,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.json.JSONArray
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -309,5 +316,207 @@ class GooglePlacesSyncRobolectricTest {
       val success = observed as? DirectoryResultsState.Success
       assertNotNull("Expected DirectoryViewModel to emit imported Google Maps business", success)
       assertTrue(success!!.businesses.any { it.name == "Café del Limay Maps" && it.source == BusinessSource.GOOGLE_MAPS })
+    }
+
+  @Test
+  fun `isGeoapifyApiKeyConfigured rejects placeholders and accepts valid keys`() {
+    assertFalse(GooglePlacesSyncService.isGeoapifyApiKeyConfigured(""))
+    assertFalse(GooglePlacesSyncService.isGeoapifyApiKeyConfigured("MY_GEOAPIFY_API_KEY"))
+    assertFalse(GooglePlacesSyncService.isGeoapifyApiKeyConfigured("YOUR_KEY_HERE"))
+    assertFalse(GooglePlacesSyncService.isGeoapifyApiKeyConfigured("too_short"))
+    assertTrue(GooglePlacesSyncService.isGeoapifyApiKeyConfigured("a1b2c3d4e5f6a1b2c3d4e5f6"))
+  }
+
+  @Test
+  fun `buildFullCityOverpassQuery covers commercial OSM tags and excludes benches when enabled`() {
+    val bbox = PatagonianLocalities.Anelo.boundingBox()
+    val query = PlacesRepository.buildFullCityOverpassQuery(bbox)
+    assertTrue(query.contains("""nwr["shop"]["name"]"""))
+    assertTrue(query.contains("""nwr["office"]["name"]"""))
+    assertTrue(query.contains("""nwr["craft"]["name"]"""))
+    assertTrue(query.contains("""nwr["industrial"]["name"]"""))
+    assertTrue(query.contains("""nwr["healthcare"]["name"]"""))
+
+    val elements =
+      JSONArray(
+        """
+        [
+          {
+            "type": "node",
+            "id": 1001,
+            "lat": -38.353,
+            "lon": -68.786,
+            "tags": { "name": "Banco Plaza", "amenity": "bench" }
+          },
+          {
+            "type": "node",
+            "id": 1002,
+            "lat": -38.354,
+            "lon": -68.787,
+            "tags": { "name": "Taller Añelo 4x4", "shop": "car_repair", "phone": "2994001122" }
+          }
+        ]
+        """.trimIndent()
+      )
+
+    val filtered =
+      PlacesRepository.parseOverpassElements(
+        elements = elements,
+        locality = PatagonianLocalities.Anelo,
+        fallbackCategory = DirectoryCategories.AllCategory,
+        referenceCenter = PatagonianLocalities.Anelo.latLng,
+        excludeNonBusinessAmenities = true,
+      )
+
+    assertEquals(1, filtered.size)
+    assertEquals("Taller Añelo 4x4", filtered.first().name)
+    assertEquals("automotores_talleres", filtered.first().categoryId)
+  }
+
+  @Test
+  fun `parseGeoapifyPlacesResponse maps GeoJSON features and inferCategoryFromGeoapifyCategories`() {
+    val geoJson =
+      """
+      {
+        "type": "FeatureCollection",
+        "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "place_id": "geo_item_1",
+              "name": "Parrilla Ruta 7",
+              "street": "Av. Intendente",
+              "housenumber": "120",
+              "categories": ["catering", "catering.restaurant"],
+              "website": "https://parrillaruta7.com.ar",
+              "datasource": {
+                "raw": {
+                  "phone": "2994419999",
+                  "contact:whatsapp": "+5492995112233",
+                  "opening_hours": "Mo-Su 11:00-23:30",
+                  "delivery": "yes"
+                }
+              }
+            },
+            "geometry": { "type": "Point", "coordinates": [-68.7855, -38.3535] }
+          }
+        ]
+      }
+      """.trimIndent()
+
+    val parsed =
+      GooglePlacesSyncService.parseGeoapifyPlacesResponse(
+        rawJson = geoJson,
+        locality = PatagonianLocalities.Anelo,
+      )
+
+    assertEquals(1, parsed.size)
+    val item = parsed.first()
+    assertEquals("geo_geo_item_1", item.id)
+    assertEquals("Parrilla Ruta 7", item.name)
+    assertEquals("gastronomia", item.categoryId)
+    assertEquals("Av. Intendente 120", item.address)
+    assertEquals("+5492995112233", item.whatsappNumber)
+    assertTrue(item.hasDelivery)
+    assertEquals("Mo-Su 11:00-23:30", item.openingHoursRaw)
+  }
+
+  @Test
+  fun `syncAllCitiesFreeSources merges Geoapify and Google Places and persists deduplicated places`() =
+    runBlocking {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val dao = database.businessDao()
+      dao.upsertCachedSearch(
+        OsmCacheEntity(
+          cacheKey = "full_city_anelo",
+          payloadJson =
+            PlacesRepository.serializeBusinesses(
+              listOf(
+                com.example.domain.model.DirectoryBusiness(
+                  id = "osm_anelo_1",
+                  name = "Ferretería Neuquina",
+                  categoryId = "ferreterias_construccion",
+                  categoryName = "Ferreterías y Construcción",
+                  localityName = PatagonianLocalities.Anelo.name,
+                  address = "Ruta 7 Km 1",
+                  latitude = -38.3533,
+                  longitude = -68.7867,
+                )
+              )
+            ),
+          cachedAtMillis = System.currentTimeMillis(),
+        )
+      )
+
+      val fakeClient =
+        OkHttpClient.Builder()
+          .addInterceptor(
+            Interceptor { chain ->
+              val req = chain.request()
+              val url = req.url.toString()
+              val jsonBody =
+                when {
+                  url.contains("api.geoapify.com") ->
+                    """
+                    {
+                      "type": "FeatureCollection",
+                      "features": [
+                        {
+                          "properties": {
+                            "place_id": "geo_anelo_hotel",
+                            "name": "Hotel Vaca Muerta",
+                            "address_line2": "Av. 1 s/n",
+                            "categories": ["accommodation.hotel"]
+                          },
+                          "geometry": { "type": "Point", "coordinates": [-68.781, -38.351] }
+                        }
+                      ]
+                    }
+                    """.trimIndent()
+                  url.contains("places.googleapis.com") ->
+                    """
+                    {
+                      "places": [
+                        {
+                          "id": "g_anelo_rest",
+                          "displayName": { "text": "Parrilla del Pozo" },
+                          "shortFormattedAddress": "Ruta 17",
+                          "location": { "latitude": -38.355, "longitude": -68.789 },
+                          "primaryType": "restaurant",
+                          "types": ["restaurant"]
+                        }
+                      ]
+                    }
+                    """.trimIndent()
+                  else -> """{"places":[]}"""
+                }
+              Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(jsonBody.toResponseBody("application/json".toMediaType()))
+                .build()
+            }
+          )
+          .build()
+
+      val service =
+        GooglePlacesSyncService(
+          publishedRepository = repository,
+          placesRepository = PlacesRepository(context, businessDao = dao),
+          client = fakeClient,
+          apiKeyProvider = { "AIzaSyFakeValidGoogleKey123456" },
+          geoapifyApiKeyProvider = { "geoapify_fake_valid_key_123456" },
+        )
+
+      val result = service.syncAllCitiesFreeSources(localities = listOf(PatagonianLocalities.Anelo))
+      assertTrue(result.isSuccess)
+      assertEquals(3, result.getOrNull())
+      val saved = repository.importedPlaces.first()
+      assertEquals(3, saved.size)
+      assertTrue(saved.any { it.name == "Ferretería Neuquina" })
+      assertTrue(saved.any { it.name == "Hotel Vaca Muerta" })
+      assertTrue(saved.any { it.name == "Parrilla del Pozo" && it.source == BusinessSource.GOOGLE_MAPS.name })
     }
 }

@@ -93,6 +93,7 @@ fun BusinessDetailSheet(
   onDismiss: () -> Unit,
   isFirestoreConfigured: Boolean = true,
   firestoreDisabledMessage: String? = null,
+  isFetchingLiveDetails: Boolean = false,
 ) {
   val context = LocalContext.current
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -125,6 +126,27 @@ fun BusinessDetailSheet(
           .padding(bottom = 32.dp)
           .testTag("business_detail_sheet")
     ) {
+      if (isFetchingLiveDetails) {
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+          modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).testTag("live_details_loading_banner"),
+        ) {
+          Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            Text(
+              text = "Consultando datos en vivo (Google Places API - Place Details)...",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+          }
+        }
+      }
+
       // Category Identity Header
       Box(
         modifier =

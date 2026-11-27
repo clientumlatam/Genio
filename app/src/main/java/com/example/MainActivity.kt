@@ -241,6 +241,7 @@ fun GuiaGenioApp(
   val isSubmittingReview by directoryViewModel.isSubmittingReview.collectAsStateWithLifecycle()
   val reviewFeedback by directoryViewModel.reviewFeedback.collectAsStateWithLifecycle()
   val uiFeedbackMessage by directoryViewModel.uiFeedbackMessage.collectAsStateWithLifecycle()
+  val isFetchingLiveDetails by directoryViewModel.isFetchingLiveDetails.collectAsStateWithLifecycle()
 
   val authState by myBusinessesViewModel.authState.collectAsStateWithLifecycle()
   val firebaseConfigState by
@@ -560,7 +561,9 @@ fun GuiaGenioApp(
                     importedPlacesCount = importedPlacesCount,
                     citySyncProgress = citySyncProgress,
                     isGoogleMapsKeyConfigured = myBusinessesViewModel.isGoogleMapsKeyConfigured,
+                    isGeoapifyKeyConfigured = myBusinessesViewModel.isGeoapifyKeyConfigured,
                     isUploadingImportedToFirestore = isUploadingImportedToFirestore,
+                    onSyncFreeAllCities = myBusinessesViewModel::syncAllCitiesFreeSources,
                     onSyncGooglePlaces = myBusinessesViewModel::syncAllCitiesGooglePlaces,
                     onSyncOpenStreetMap = myBusinessesViewModel::syncAllCitiesOpenStreetMap,
                     onUploadImportedToFirestore = myBusinessesViewModel::uploadImportedPlacesToFirestore,
@@ -612,6 +615,7 @@ fun GuiaGenioApp(
       onDismiss = directoryViewModel::closeBusinessDetail,
       isFirestoreConfigured = isFirestoreConfigured,
       firestoreDisabledMessage = firestoreDisabledMessage,
+      isFetchingLiveDetails = isFetchingLiveDetails,
     )
   }
 

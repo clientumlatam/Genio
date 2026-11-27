@@ -128,6 +128,9 @@ class DirectoryViewModel(
   private val _uiFeedbackMessage = MutableStateFlow<String?>(null)
   val uiFeedbackMessage: StateFlow<String?> = _uiFeedbackMessage.asStateFlow()
 
+  private val _isFetchingLiveDetails = MutableStateFlow(false)
+  val isFetchingLiveDetails: StateFlow<Boolean> = _isFetchingLiveDetails.asStateFlow()
+
   val firebaseConfigurationState: StateFlow<FirebaseConfigurationSnapshot> =
     firestoreRepository?.configurationState
       ?: MutableStateFlow(
@@ -410,6 +413,24 @@ class DirectoryViewModel(
   fun openBusinessDetail(business: DirectoryBusiness) {
     _reviewFeedback.value = null
     _selectedBusiness.value = business
+    val placeRef = business.googlePlaceId ?: if (business.id.startsWith("gm_")) business.id else null
+    if (placeRef != null || business.source == BusinessSource.GOOGLE_MAPS) {
+      val queryId = business.googlePlaceId ?: business.id
+      viewModelScope.launch {
+        _isFetchingLiveDetails.value = true
+        val result = placesRepository.fetchPlace(queryId)
+        _isFetchingLiveDetails.value = false
+        result.onSuccess { liveBiz ->
+          if (liveBiz != null && _selectedBusiness.value?.id == business.id) {
+            _selectedBusiness.value = liveBiz.copy(
+              distanceMeters = business.distanceMeters,
+              markerColorArgb = business.markerColorArgb,
+              googlePlaceId = business.googlePlaceId ?: queryId.removePrefix("gm_"),
+            )
+          }
+        }
+      }
+    }
   }
 
   fun closeBusinessDetail() {

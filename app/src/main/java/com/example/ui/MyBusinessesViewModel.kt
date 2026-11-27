@@ -106,6 +106,9 @@ class MyBusinessesViewModel(
   val isGoogleMapsKeyConfigured: Boolean
     get() = syncService?.isGoogleMapsApiKeyReady() == true
 
+  val isGeoapifyKeyConfigured: Boolean
+    get() = syncService?.isGeoapifyApiKeyReady() == true
+
   private val _isUploadingImportedToFirestore = MutableStateFlow(false)
   val isUploadingImportedToFirestore: StateFlow<Boolean> =
     _isUploadingImportedToFirestore.asStateFlow()
@@ -580,6 +583,24 @@ class MyBusinessesViewModel(
         onFailure = { error ->
           _feedbackMessage.value =
             error.localizedMessage ?: "No se pudo completar la carga desde OpenStreetMap."
+        },
+      )
+    }
+  }
+
+  fun syncAllCitiesFreeSources() {
+    val service = syncService ?: return
+    if (service.progress.value.isRunning) return
+    viewModelScope.launch {
+      val result = service.syncAllCitiesFreeSources()
+      result.fold(
+        onSuccess = { count ->
+          _feedbackMessage.value =
+            "Carga gratuita lista: $count comercios guardados para las 14 ciudades."
+        },
+        onFailure = { error ->
+          _feedbackMessage.value =
+            error.localizedMessage ?: "No se pudo completar la sincronización gratuita."
         },
       )
     }

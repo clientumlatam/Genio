@@ -111,11 +111,12 @@
     <string name="marker_sheet_close_cd">Cerrar detalle del comercio</string>
 
     <string name="sync_cities_title">Carga Regional · 14 Ciudades</string>
-    <string name="sync_cities_subtitle">Sincronizá comercios de Neuquén, Alto Valle y Vaca Muerta en la base local mediante la API oficial de Google Places o OpenStreetMap.</string>
+    <string name="sync_cities_subtitle">Carga comercios reales de las 14 ciudades mediante APIs gratuitas y oficiales: OpenStreetMap completo (sin key), Geoapify Places (3.000/día gratis) y Google Places API (cuota mensual gratis). Por políticas de plataforma, no se realiza scraping web de Google Maps.</string>
+    <string name="sync_cities_free_all_cta">Sincronizar 14 ciudades (Gratis)</string>
     <string name="sync_cities_google_cta">Cargar Google Places (14 ciudades)</string>
-    <string name="sync_cities_osm_cta">Cargar OpenStreetMap (Gratis)</string>
+    <string name="sync_cities_osm_cta">Solo OpenStreetMap Completo ($0)</string>
     <string name="sync_cities_firestore_cta">Subir %1$d comercios a Firestore</string>
-    <string name="sync_cities_key_missing_hint">Configurá GOOGLE_MAPS_API_KEY en el panel Secrets de AI Studio para usar Google Places API (New), o cargá ahora mismo con OpenStreetMap.</string>
+    <string name="sync_cities_key_missing_hint">Claves free-tier opcionales en el panel Secrets de AI Studio: GOOGLE_MAPS_API_KEY y GEOAPIFY_API_KEY. Sin claves podés cargar igual OpenStreetMap completo gratis.</string>
     <string name="sync_cities_loaded_count">%1$d comercios cargados en la base local</string>
 
     <string name="cd_app_logo">Emblema de Guía Genio</string>

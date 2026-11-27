@@ -11,6 +11,7 @@ import com.example.domain.model.DirectoryCategories
 import com.example.domain.model.GeoPointCoord
 import com.example.domain.model.LocalityRegion
 import com.example.domain.model.OsmBoundingBox
+import com.example.domain.model.PatagonianLocalities
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.atan2
@@ -79,6 +80,97 @@ class PlacesRepository(
     }
   }
 
+  suspend fun fetchPlaceDetails(placeId: String): Result<DirectoryBusiness?> = withContext(Dispatchers.IO) {
+    runCatching {
+      val apiKey = com.example.BuildConfig.GOOGLE_MAPS_API_KEY.trim()
+      if (!GooglePlacesSyncService.isGoogleMapsApiKeyConfigured(apiKey)) {
+        return@runCatching null
+      }
+      val cleanPlaceId = placeId.removePrefix("gm_").replace("_", "/")
+      val url = "https://places.googleapis.com/v1/places/$cleanPlaceId"
+      val request = Request.Builder()
+        .url(url)
+        .header("X-Goog-Api-Key", apiKey)
+        .header("X-Goog-FieldMask", GooglePlacesSyncService.PLACES_FIELD_MASK)
+        .get()
+        .build()
+
+      client.newCall(request).execute().use { response ->
+        if (!response.isSuccessful) return@runCatching null
+        val body = response.body?.string().orEmpty()
+        if (body.isBlank()) return@runCatching null
+        val parsed = GooglePlacesSyncService.parseGooglePlacesResponse(
+          rawJson = JSONObject().put("places", JSONArray().put(JSONObject(body))).toString(),
+          locality = PatagonianLocalities.NeuquenCapital,
+        )
+        parsed.businesses.firstOrNull()?.copy(googlePlaceId = cleanPlaceId)
+      }
+    }
+  }
+
+  suspend fun fetchPlace(placeId: String): Result<DirectoryBusiness?> = fetchPlaceDetails(placeId)
+
+  /**
+   * Consulta gratuita sin clave API que descarga todos los comercios, restaurantes,
+   * talleres, oficinas, industrias, farmacias y alojamientos con nombre dentro del
+   * radio de [locality], con respaldo automático entre servidores Overpass.
+   */
+  suspend fun searchAllCityBusinessesOverpass(
+    locality: LocalityRegion,
+  ): Result<List<DirectoryBusiness>> = withContext(Dispatchers.IO) {
+    runCatching {
+      val referenceCenter = locality.latLng
+      val cacheKey = "full_city_${locality.id}"
+
+      if (businessDao != null) {
+        val cached = businessDao.getCachedSearch(cacheKey)
+        if (cached != null && clockMs() - cached.cachedAtMillis <= CACHE_TTL_MS) {
+          val parsed = parseSerializedBusinesses(cached.payloadJson)
+          if (parsed.isNotEmpty()) {
+            return@runCatching parsed
+          }
+        }
+      }
+
+      val bbox = locality.boundingBox()
+      val overpassQuery = buildFullCityOverpassQuery(bbox)
+      var lastError: Exception? = null
+      var businesses: List<DirectoryBusiness>? = null
+
+      for (endpoint in OVERPASS_ENDPOINTS) {
+        try {
+          val request = Request.Builder()
+            .url(endpoint)
+            .header("User-Agent", USER_AGENT)
+            .post("data=$overpassQuery".toRequestBody("application/x-www-form-urlencoded".toMediaType()))
+            .build()
+          client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+              throw IllegalStateException("Overpass ($endpoint) respondió ${response.code}")
+            }
+            val elements = JSONObject(response.body?.string().orEmpty()).optJSONArray("elements") ?: JSONArray()
+            businesses = parseOverpassElements(
+              elements = elements,
+              locality = locality,
+              fallbackCategory = DirectoryCategories.AllCategory,
+              referenceCenter = referenceCenter,
+              excludeNonBusinessAmenities = true,
+            )
+          }
+          if (businesses != null) break
+        } catch (e: Exception) {
+          lastError = e
+        }
+      }
+
+      val resolved = businesses ?: throw (lastError ?: IllegalStateException("Sin respuesta de Overpass"))
+      if (businessDao != null && resolved.isNotEmpty()) {
+        businessDao.upsertCachedSearch(OsmCacheEntity(cacheKey, serializeBusinesses(resolved), clockMs()))
+      }
+      resolved
+    }
+  }
+
   suspend fun autocompletePlaces(query: String, locality: LocalityRegion): Result<List<PlaceAutocompleteSuggestion>> =
     withContext(Dispatchers.IO) {
       runCatching {
@@ -131,6 +223,28 @@ class PlacesRepository(
   companion object {
     const val USER_AGENT = "GuiaGenioAndroid/1.0 (OpenStreetMap directory)"
     const val CACHE_TTL_MS = 24L * 60L * 60L * 1000L
+
+    private val OVERPASS_ENDPOINTS = listOf(
+      "https://overpass-api.de/api/interpreter",
+      "https://overpass.kumi.systems/api/interpreter",
+    )
+
+    private val EXCLUDED_NON_BUSINESS_AMENITIES = setOf(
+      "bench",
+      "waste_basket",
+      "drinking_water",
+      "toilets",
+      "bicycle_parking",
+      "parking_space",
+      "post_box",
+      "recycling",
+      "shelter",
+      "fountain",
+      "vending_machine",
+      "clock",
+      "hunting_stand",
+      "watering_place",
+    )
 
     private fun buildCacheKey(center: GeoPointCoord, category: BusinessCategory, openNowOnly: Boolean, deliveryHint: Boolean): String {
       val lat = String.format(Locale.US, "%.3f", center.latitude)
@@ -220,13 +334,34 @@ class PlacesRepository(
       return "[out:json][timeout:25];($clauses);out center tags;"
     }
 
-    fun parseOverpassElements(elements: JSONArray, locality: LocalityRegion, fallbackCategory: BusinessCategory, referenceCenter: GeoPointCoord): List<DirectoryBusiness> {
+    fun buildFullCityOverpassQuery(bbox: OsmBoundingBox): String {
+      val area = bbox.toOverpassBbox()
+      val clauses = listOf(
+        """nwr["amenity"]["name"]($area);""",
+        """nwr["shop"]["name"]($area);""",
+        """nwr["office"]["name"]($area);""",
+        """nwr["craft"]["name"]($area);""",
+        """nwr["industrial"]["name"]($area);""",
+        """nwr["healthcare"]["name"]($area);""",
+        """nwr["tourism"~"hotel|hostel|motel|guest_house|apartment|chalet|camp_site"]["name"]($area);""",
+      ).joinToString("")
+      return "[out:json][timeout:30];($clauses);out center tags;"
+    }
+
+    fun parseOverpassElements(
+      elements: JSONArray,
+      locality: LocalityRegion,
+      fallbackCategory: BusinessCategory,
+      referenceCenter: GeoPointCoord,
+      excludeNonBusinessAmenities: Boolean = false,
+    ): List<DirectoryBusiness> {
       val result = mutableListOf<DirectoryBusiness>()
       for (i in 0 until elements.length()) {
         val element = elements.optJSONObject(i) ?: continue
         val tags = element.optJSONObject("tags") ?: JSONObject()
         val name = tags.optString("name").trim()
         if (name.isBlank()) continue
+        if (excludeNonBusinessAmenities && isNonBusinessOsmFeature(tags)) continue
         val center = element.optJSONObject("center")
         val latitude = element.optDouble("lat", center?.optDouble("lat", locality.latitude) ?: locality.latitude)
         val longitude = element.optDouble("lon", center?.optDouble("lon", locality.longitude) ?: locality.longitude)
@@ -241,6 +376,7 @@ class PlacesRepository(
         val openingHours = tags.optString("opening_hours").trim().ifBlank { null }
         val phone = tags.optString("phone").ifBlank { tags.optString("contact:phone") }.trim()
         val whatsapp = extractArgentineWhatsAppCandidate(tags.optString("contact:whatsapp").trim().ifBlank { null }, phone.ifBlank { null })
+        val websiteUri = tags.optString("website").ifBlank { tags.optString("contact:website") }.trim().ifBlank { null }
         val delivery = tags.optString("delivery").lowercase(Locale.US) in setOf("yes", "only", "designated")
         result.add(DirectoryBusiness(
           id = "osm_${element.optString("type", "nwr")}_${element.optLong("id", i.toLong())}",
@@ -253,7 +389,7 @@ class PlacesRepository(
           longitude = longitude,
           phoneNumber = phone.ifBlank { null },
           whatsappNumber = whatsapp,
-          websiteUri = tags.optString("website").trim().ifBlank { null },
+          websiteUri = websiteUri,
           description = tags.optString("description").trim().ifBlank { null },
           isOpenNow = evaluateOsmOpeningHours(openingHours, Calendar.getInstance()),
           openingHoursRaw = openingHours,
@@ -265,6 +401,13 @@ class PlacesRepository(
         ))
       }
       return result.sortedBy { it.distanceMeters ?: Float.MAX_VALUE }.distinctBy { it.id }
+    }
+
+    private fun isNonBusinessOsmFeature(tags: JSONObject): Boolean {
+      val amenity = tags.optString("amenity").trim().lowercase(Locale.US)
+      if (amenity.isEmpty()) return false
+      val hasCommercialTag = tags.has("shop") || tags.has("office") || tags.has("craft") || tags.has("industrial") || tags.has("healthcare")
+      return !hasCommercialTag && amenity in EXCLUDED_NON_BUSINESS_AMENITIES
     }
 
     fun parsePhotonFeatures(raw: String, locality: LocalityRegion): List<PlaceAutocompleteSuggestion> {

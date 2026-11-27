@@ -47,6 +47,7 @@ data class DirectoryBusiness(
   val ownerUserId: String? = null,
   val firestoreDocId: String? = null,
   val createdAtMillis: Long? = null,
+  val googlePlaceId: String? = null,
 ) {
   val latLng: GeoPointCoord
     get() = GeoPointCoord(latitude, longitude)

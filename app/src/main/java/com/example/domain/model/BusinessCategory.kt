@@ -277,42 +277,46 @@ object DirectoryCategories {
     val office = tags["office"].orEmpty().lowercase()
     val industrial = tags["industrial"].orEmpty().lowercase()
     val healthcare = tags["healthcare"].orEmpty().lowercase()
+    val tourism = tags["tourism"].orEmpty().lowercase()
 
     return when {
-      amenity in setOf("restaurant", "cafe", "fast_food", "bar", "pub", "ice_cream") ||
+      amenity in setOf("restaurant", "cafe", "fast_food", "bar", "pub", "ice_cream", "biergarten") ||
         shop in setOf("bakery", "pastry", "confectionery", "deli") ->
         findById("gastronomia")
       amenity in setOf("pharmacy", "clinic", "hospital", "doctors", "dentist", "veterinary") ||
         healthcare.isNotEmpty() ||
-        shop in setOf("optician", "medical_supply") ->
+        shop in setOf("optician", "medical_supply", "herbalist") ->
         findById("salud_farmacias")
-      shop in setOf("hardware", "doityourself", "trade", "paint", "tiles", "locksmith") ->
+      shop in setOf("hardware", "doityourself", "trade", "paint", "tiles", "locksmith", "glaziery") ||
+        craft in setOf("carpenter", "glaziery", "locksmith", "roofer", "scaffolder") ->
         findById("ferreterias_construccion")
       shop in setOf("car_repair", "car_parts", "tyres", "car", "motorcycle", "motorcycle_repair") ||
-        amenity in setOf("car_wash", "fuel") ->
+        amenity in setOf("car_wash", "fuel", "charging_station") ->
         findById("automotores_talleres")
-      shop in setOf("supermarket", "convenience", "greengrocer", "butcher", "seafood", "beverages", "wholesale") ->
+      shop in setOf("supermarket", "convenience", "greengrocer", "butcher", "seafood", "beverages", "wholesale", "department_store", "kiosk") ->
         findById("supermercados_almacenes")
-      shop in setOf("computer", "mobile_phone", "electronics", "telecommunication") ||
+      shop in setOf("computer", "mobile_phone", "electronics", "telecommunication", "hifi") ||
         craft == "electronics_repair" ||
         office == "it" ->
         findById("tecnologia")
-      shop in setOf("clothes", "shoes", "sports", "fashion_accessories", "bag") ->
+      shop in setOf("clothes", "shoes", "sports", "fashion_accessories", "bag", "tailor") ->
         findById("indumentaria")
       office in setOf("logistics", "transport", "courier", "moving_company") ||
-        amenity in setOf("courier", "post_office") ->
+        amenity in setOf("courier", "post_office") ||
+        craft == "movers" ->
         findById("transporte_logistica")
-      office in setOf("lawyer", "accountant", "estate_agent", "architect", "notary", "insurance") ||
-        amenity == "bank" ->
+      office in setOf("lawyer", "accountant", "estate_agent", "architect", "notary", "insurance", "tax_advisor", "consulting") ||
+        amenity in setOf("bank", "courthouse") ||
+        tourism in setOf("hotel", "hostel", "motel", "guest_house", "apartment", "chalet") ->
         findById("servicios_profesionales")
-      craft in setOf("electrician", "plumber", "hvac", "painter") ||
-        shop in setOf("appliance", "furniture", "lighting", "houseware") ->
+      craft in setOf("electrician", "plumber", "hvac", "painter", "tiler") ||
+        shop in setOf("appliance", "furniture", "lighting", "houseware", "bathroom_furnishing", "kitchen") ->
         findById("hogar_oficios")
-      amenity in setOf("school", "college", "university", "language_school", "training") ->
+      amenity in setOf("school", "college", "university", "language_school", "training", "kindergarten") ->
         findById("capacitacion")
       industrial.isNotEmpty() ||
-        craft in setOf("metal_construction", "welder", "machinist") ||
-        office in setOf("engineer", "company") ->
+        craft in setOf("metal_construction", "welder", "machinist", "turner") ||
+        office in setOf("engineer", "company", "energy_supplier") ->
         findById("vaca_muerta_industria")
       else -> BusinessCategory(
         id = "comercio_general",
